@@ -55,9 +55,10 @@ ALERT_REFRESH_SECONDS = max(30, int(os.getenv("ALERT_REFRESH_SECONDS", "60")))
 STATIC_RETRY_SECONDS = 300
 UPCOMING_ALERT_WINDOW = 72 * 3600
 
-APP_VERSION = "0.9.0-alpha"
+APP_VERSION = "0.9.1-alpha"
 BASE_DIR = Path(__file__).resolve().parent
 ANALYTICS_DB = Path(os.getenv("ANALYTICS_DB", BASE_DIR / "data" / "analytics.db"))
+INFRASTRUCTURE_FILE = BASE_DIR / "static" / "infrastructure.json"
 
 # Heritage / rare-event submissions.
 EVENTS_DB = Path(os.getenv("EVENTS_DB", BASE_DIR / "data" / "events.db"))
@@ -118,6 +119,8 @@ calendar_lookup = {}     # service id -> weekday flags and date range
 calendar_exceptions = {} # service id -> {YYYYMMDD: "1" added | "2" removed}
 service_trips = {}       # service id -> [trip id, ...]
 _timetable_cache = {}    # YYYY-MM-DD -> sorted list of timetable runs
+_infrastructure_cache = {"mtime": None, "body": None}
+_infrastructure_lock = threading.Lock()
 static_loaded_at = 0
 static_error = None
 _static_failed_at = 0
@@ -3559,6 +3562,37 @@ def vehicles():
     return jsonify({**data, "refresh_seconds": REFRESH_SECONDS})
 
 
+@app.get("/api/infrastructure")
+def infrastructure():
+    """Maintenance-centre polygons and level crossings from OSM/TfNSW."""
+    try:
+        mtime = INFRASTRUCTURE_FILE.stat().st_mtime
+    except OSError:
+        return jsonify({
+            "status": "unavailable",
+            "message": "Infrastructure data is not available.",
+        }), 503
+
+    with _infrastructure_lock:
+        if _infrastructure_cache["mtime"] != mtime or _infrastructure_cache["body"] is None:
+            try:
+                body = INFRASTRUCTURE_FILE.read_bytes()
+                json.loads(body)
+            except (OSError, ValueError) as exc:
+                print(f"Infrastructure data unavailable: {exc}")
+                return jsonify({
+                    "status": "error",
+                    "message": "Infrastructure data could not be read.",
+                }), 503
+            _infrastructure_cache["mtime"] = mtime
+            _infrastructure_cache["body"] = body
+        body = _infrastructure_cache["body"]
+
+    response = app.response_class(body, mimetype="application/json")
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    return response
+
+
 @app.get("/api/journey")
 def journey():
     """Route geometry and endpoints for a tracked trip."""
@@ -4710,6 +4744,7 @@ def api_info():
         "vehicles_endpoint": "/api/vehicles",
         "stations_endpoint": "/api/stations",
         "stats_endpoint": "/api/stats",
+        "infrastructure_endpoint": "/api/infrastructure",
         "github": "https://github.com/tx-bers/OpenRailsNSW",
 "documentation": {
     "api": "https://github.com/tx-bers/OpenRailsNSW/blob/main/API.md",

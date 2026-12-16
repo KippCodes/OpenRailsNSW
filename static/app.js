@@ -279,6 +279,304 @@ function showMapToast(message) {
   showMapToast.timer = window.setTimeout(() => toast.classList.remove('show'), 3200);
 }
 
+/* ---------------- Maintenance centres + level crossings ---------------- */
+
+const INFRA_STORAGE_KEY = 'orails.layers';
+const INFRA_CROSSING_MIN_ZOOM = 8;
+const INFRA_MAINT_COLOUR = '#ffb020';
+const INFRA_CROSSING_COLOUR = '#37d7ff';
+const infraState = {
+  loaded: false,
+  prefs: { maintenance: true, crossings: true },
+  layers: { maintenance: null, crossings: null }
+};
+
+function readInfraPrefs() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(INFRA_STORAGE_KEY) || '{}');
+    if (typeof saved.maintenance === 'boolean') infraState.prefs.maintenance = saved.maintenance;
+    if (typeof saved.crossings === 'boolean') infraState.prefs.crossings = saved.crossings;
+  } catch (err) {
+    // Ignore unreadable preferences and keep both layers on.
+  }
+}
+
+function saveInfraPrefs() {
+  try {
+    localStorage.setItem(INFRA_STORAGE_KEY, JSON.stringify(infraState.prefs));
+  } catch (err) {
+    // Layers still toggle for this session if storage is unavailable.
+  }
+}
+
+function infraText(value) {
+  return String(value ?? '').trim();
+}
+
+function infraMaintenanceName(props) {
+  return infraText(props && props.name) || 'Maintenance centre';
+}
+
+function infraCrossingTitle(props) {
+  const name = infraText(props && props.name);
+  if (name) return name;
+  const line = infraText(props && props.line);
+  if (props && props.kind === 'pedestrian') {
+    return line ? `Pedestrian rail crossing · ${line}` : 'Pedestrian rail crossing';
+  }
+  return line ? `Level crossing · ${line}` : 'Rail level crossing';
+}
+
+function infraOsmLink(props) {
+  const type = infraText(props && props.osm_type);
+  const id = infraText(props && props.osm_id);
+  if (!type || !id) return '';
+  return `<a class="popup-infra-link" href="https://www.openstreetmap.org/${esc(type)}/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer">Open in OpenStreetMap ↗</a>`;
+}
+
+function infraFact(label, value) {
+  const text = infraText(value);
+  if (!text) return '';
+  return `<div class="popup-fact"><span>${esc(label)}</span><strong>${esc(text)}</strong></div>`;
+}
+
+function infraMaintenancePopup(props) {
+  const name = infraMaintenanceName(props);
+  const facts = [
+    infraFact('Facility', props.category),
+    infraFact('Operator', props.operator),
+    infraFact('Status', props.status)
+  ].join('');
+  let extra = '';
+  if (props.wikipedia) {
+    extra += `<a class="popup-infra-link" href="https://en.wikipedia.org/wiki/${encodeURIComponent(props.wikipedia)}" target="_blank" rel="noopener noreferrer">Wikipedia ↗</a> `;
+  }
+  extra += infraOsmLink(props);
+  return `
+    <span class="popup-kind kind-maint">Maintenance centre</span>
+    <div class="popup-title">${esc(name)}</div>
+    ${facts ? `<div class="popup-facts">${facts}</div>` : ''}
+    ${extra ? `<div>${extra}</div>` : ''}
+  `;
+}
+
+function infraCrossingPopup(props) {
+  const title = infraCrossingTitle(props);
+  const kindLabel = props.kind === 'pedestrian' ? 'Pedestrian crossing' : 'Road level crossing';
+  const facts = [
+    infraFact('Line', props.line),
+    infraFact('Operator', props.operator),
+    infraFact('Protection', props.protection),
+    infraFact('Access', props.access),
+    infraFact('Inventory ref', props.inventory_ref),
+    infraFact('TfNSW no.', props.tfnsw_number)
+  ].join('');
+  const source = props.source === 'osm+tfnsw'
+    ? 'OpenStreetMap + Transport for NSW'
+    : props.source === 'tfnsw'
+      ? 'Transport for NSW Open Data'
+      : 'OpenStreetMap';
+  return `
+    <span class="popup-kind kind-crossing">${esc(kindLabel)}</span>
+    <div class="popup-title">${esc(title)}</div>
+    ${facts ? `<div class="popup-facts">${facts}</div>` : ''}
+    <div class="popup-muted">Source: ${esc(source)}</div>
+    ${infraOsmLink(props)}
+  `;
+}
+
+function applyInfrastructureLayers() {
+  const maintenance = infraState.layers.maintenance;
+  const crossings = infraState.layers.crossings;
+  const zoomEnough = map.getZoom() >= INFRA_CROSSING_MIN_ZOOM;
+
+  if (infraState.loaded) {
+    const showMaintenance = infraState.prefs.maintenance;
+    const showCrossings = infraState.prefs.crossings && zoomEnough;
+    if (maintenance) {
+      if (showMaintenance && !map.hasLayer(maintenance)) maintenance.addTo(map);
+      if (!showMaintenance && map.hasLayer(maintenance)) map.removeLayer(maintenance);
+    }
+    if (crossings) {
+      if (showCrossings && !map.hasLayer(crossings)) crossings.addTo(map);
+      if (!showCrossings && map.hasLayer(crossings)) map.removeLayer(crossings);
+    }
+  }
+
+  const legendMaintenance = $('legendMaintenance');
+  const legendCrossings = $('legendCrossings');
+  if (legendMaintenance) legendMaintenance.hidden = !(infraState.loaded && infraState.prefs.maintenance);
+  if (legendCrossings) legendCrossings.hidden = !(infraState.loaded && infraState.prefs.crossings);
+}
+
+function renderInfrastructure(data) {
+  if (!data || data.status === 'unavailable' || data.status === 'error') {
+    throw new Error('Infrastructure data is unavailable.');
+  }
+  const maintenanceFeatures = (data.maintenance_centres && data.maintenance_centres.features) || [];
+  const crossingFeatures = (data.level_crossings && data.level_crossings.features) || [];
+
+  for (const key of ['maintenance', 'crossings']) {
+    const oldLayer = infraState.layers[key];
+    if (oldLayer && map.hasLayer(oldLayer)) map.removeLayer(oldLayer);
+  }
+
+  const maintenanceRenderer = L.svg({ pane: 'maintenancePane' });
+  infraState.layers.maintenance = L.geoJSON(
+    { type: 'FeatureCollection', features: maintenanceFeatures },
+    {
+      renderer: maintenanceRenderer,
+      style: () => ({
+        color: INFRA_MAINT_COLOUR,
+        weight: 2.5,
+        opacity: 1,
+        fillColor: INFRA_MAINT_COLOUR,
+        fillOpacity: 0.17,
+        lineCap: 'round',
+        lineJoin: 'round',
+        className: 'maintenance-polygon'
+      }),
+      onEachFeature(feature, layer) {
+        const props = feature.properties || {};
+        layer.bindTooltip(esc(infraMaintenanceName(props)), {
+          direction: 'top',
+          offset: [0, -4],
+          className: 'infra-tooltip tip-maint',
+          opacity: 1
+        });
+        layer.bindPopup(() => infraMaintenancePopup(props), popupOptions());
+      }
+    }
+  );
+
+  const crossingRenderer = L.canvas({ pane: 'crossingPane', padding: 0.5 });
+  infraState.layers.crossings = L.geoJSON(
+    { type: 'FeatureCollection', features: crossingFeatures },
+    {
+      pointToLayer(feature, latlng) {
+        const pedestrian = feature.properties && feature.properties.kind === 'pedestrian';
+        return L.circleMarker(latlng, {
+          renderer: crossingRenderer,
+          radius: pedestrian ? 3.2 : 4.4,
+          color: '#062732',
+          weight: 1.2,
+          opacity: 0.95,
+          fillColor: INFRA_CROSSING_COLOUR,
+          fillOpacity: 0.95,
+          bubblingMouseEvents: false
+        });
+      },
+      onEachFeature(feature, layer) {
+        const props = feature.properties || {};
+        layer.bindTooltip(esc(infraCrossingTitle(props)), {
+          direction: 'top',
+          offset: [0, -3],
+          className: 'infra-tooltip tip-crossing',
+          opacity: 1
+        });
+        layer.bindPopup(() => infraCrossingPopup(props), popupOptions());
+      }
+    }
+  );
+
+  infraState.loaded = true;
+
+  const maintenanceCount = $('maintenanceCount');
+  const crossingsCount = $('crossingsCount');
+  if (maintenanceCount) maintenanceCount.textContent = String(maintenanceFeatures.length);
+  if (crossingsCount) crossingsCount.textContent = String(crossingFeatures.length);
+
+  const roadCount = crossingFeatures.filter(f => (f.properties || {}).kind !== 'pedestrian').length;
+  const pedestrianCount = crossingFeatures.length - roadCount;
+  if (crossingsCount) {
+    crossingsCount.title = `${roadCount} road · ${pedestrianCount} pedestrian`;
+  }
+
+  const hint = $('layersHint');
+  if (hint) {
+    const generated = infraText(data.generated_at);
+    hint.textContent = generated
+      ? `Sources: OpenStreetMap · Transport for NSW · updated ${generated}`
+      : 'Sources: OpenStreetMap · Transport for NSW';
+  }
+
+  applyInfrastructureLayers();
+}
+
+async function loadInfrastructure() {
+  try {
+    const response = await fetch('/api/infrastructure');
+    if (!response.ok) throw new Error(`Server returned ${response.status}`);
+    renderInfrastructure(await response.json());
+  } catch (err) {
+    infraState.loaded = false;
+    const hint = $('layersHint');
+    if (hint) hint.textContent = 'Infrastructure layers are unavailable right now.';
+    applyInfrastructureLayers();
+  }
+}
+
+function setLayersPanel(open) {
+  const panel = $('layersPanel');
+  const button = $('layersBtn');
+  if (!panel || !button) return;
+  panel.hidden = !open;
+  button.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function handleInfraToggle() {
+  const maintenanceBox = $('layerMaintenance');
+  const crossingsBox = $('layerCrossings');
+  infraState.prefs.maintenance = !!(maintenanceBox && maintenanceBox.checked);
+  infraState.prefs.crossings = !!(crossingsBox && crossingsBox.checked);
+  saveInfraPrefs();
+  if (infraState.prefs.crossings && map.getZoom() < INFRA_CROSSING_MIN_ZOOM) {
+    showMapToast('Zoom in to see level crossings.');
+  }
+  applyInfrastructureLayers();
+}
+
+function initInfrastructure() {
+  readInfraPrefs();
+  map.createPane('maintenancePane');
+  map.getPane('maintenancePane').style.zIndex = 410;
+  map.createPane('crossingPane');
+  map.getPane('crossingPane').style.zIndex = 560;
+
+  const maintenanceBox = $('layerMaintenance');
+  const crossingsBox = $('layerCrossings');
+  if (maintenanceBox) {
+    maintenanceBox.checked = infraState.prefs.maintenance;
+    maintenanceBox.addEventListener('change', handleInfraToggle);
+  }
+  if (crossingsBox) {
+    crossingsBox.checked = infraState.prefs.crossings;
+    crossingsBox.addEventListener('change', handleInfraToggle);
+  }
+
+  const layersBtn = $('layersBtn');
+  if (layersBtn) {
+    layersBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const panel = $('layersPanel');
+      setLayersPanel(panel ? panel.hidden : false);
+    });
+  }
+  document.addEventListener('click', (event) => {
+    const panel = $('layersPanel');
+    if (!panel || panel.hidden) return;
+    if (panel.contains(event.target) || (layersBtn && layersBtn.contains(event.target))) return;
+    setLayersPanel(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') setLayersPanel(false);
+  });
+
+  map.on('zoomend', applyInfrastructureLayers);
+  applyInfrastructureLayers();
+  loadInfrastructure();
+}
+
 /* ---------------- Sidebar sizing ---------------- */
 
 function updateSidebarButtons() {
@@ -982,7 +1280,7 @@ async function loadStats() {
     const visitors = Number(stats.visitors || 0);
     const label = visitors === 1 ? 'visitor' : 'visitors';
     $('siteStats').textContent =
-      `v${stats.version || '0.9.0-alpha'} · ${visitors.toLocaleString()} ${label}`;
+      `v${stats.version || '0.9.1-alpha'} · ${visitors.toLocaleString()} ${label}`;
   } catch (err) {
     // Stats are optional; keep the static version label on failure.
   }
@@ -1068,5 +1366,6 @@ window.orailsSetSidebarState = setSidebarState;
 
 loadVehicles();
 loadStats();
+initInfrastructure();
 setInterval(loadVehicles, 15000);
 setInterval(loadStats, 60000);

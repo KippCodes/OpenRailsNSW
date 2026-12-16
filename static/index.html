@@ -238,7 +238,7 @@
 
       <div class="sidebar-footer">
         <span>OpenStreetMap map data</span>
-        <span id="siteStats">OpenRailsNSW · v0.9.0-alpha</span>
+        <span id="siteStats">OpenRailsNSW · v0.9.1-alpha</span>
       </div>
     </aside>
 
@@ -270,10 +270,34 @@
         <footer id="stFoot" class="st-foot"></footer>
       </aside>
       <div class="map-controls">
+        <div class="layers-control">
+          <button id="layersBtn" type="button" title="Map layers" aria-label="Map layers" aria-expanded="false" aria-controls="layersPanel">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"></path><path d="M3 13l9 5 9-5"></path><path d="M3 17l9 5 9-5" opacity=".55"></path></svg>
+          </button>
+          <div id="layersPanel" class="layers-panel" hidden>
+            <div class="layers-title">MAP LAYERS</div>
+            <label class="layer-option" for="layerMaintenance">
+              <input type="checkbox" id="layerMaintenance" checked>
+              <span class="layer-swatch layer-swatch-maint" aria-hidden="true"></span>
+              <span class="layer-option-text">Maintenance centres <span id="maintenanceCount" class="layer-count"></span></span>
+            </label>
+            <label class="layer-option" for="layerCrossings">
+              <input type="checkbox" id="layerCrossings" checked>
+              <span class="layer-swatch layer-swatch-crossing" aria-hidden="true"></span>
+              <span class="layer-option-text">Level crossings <span id="crossingsCount" class="layer-count"></span></span>
+            </label>
+            <div id="layersHint" class="layers-hint">OpenStreetMap + Transport for NSW data</div>
+          </div>
+        </div>
         <button id="recenterBtn" title="Return to Sydney">⌖</button>
         <button id="refreshBtn" title="Refresh vehicle positions">↻</button>
       </div>
-      <div class="map-legend"><span class="legend-dot"></span> Run number · line colour <span class="legend-demo">DEMO markers are illustrative</span></div>
+      <div class="map-legend" id="mapLegend" aria-label="Map legend">
+        <span class="legend-item"><span class="legend-dot"></span> Run number · line colour</span>
+        <span class="legend-item" id="legendMaintenance"><span class="legend-swatch legend-swatch-maint"></span> Maintenance centre</span>
+        <span class="legend-item" id="legendCrossings"><span class="legend-swatch legend-swatch-crossing"></span> Level crossing</span>
+        <span class="legend-demo">DEMO markers are illustrative</span>
+      </div>
       <div id="toast" class="toast" aria-live="polite"></div>
     </section>
   </main>

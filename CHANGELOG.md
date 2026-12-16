@@ -3,6 +3,24 @@
 All notable changes to **OpenRailsNSW** are recorded here. The project is in alpha, so
 versions use the `0.x.y-alpha` format and may include breaking changes.
 
+## [0.9.1-alpha] – 17 December 2026
+
+### Added
+
+- **Maintenance centres on the map**: 18 OSM-sourced polygons (including Auburn, Eveleigh,
+  Flemington, Hornsby, Kangy Angy, Lithgow, Macdonaldtown, Mortdale, Broadmeadow and the
+  XPT/Xplorer service centres) render with a glowing amber border, name tooltip and popup with
+  operator, category and status.
+- **Level crossings on the map**: 976 road and pedestrian crossings across active heavy-rail
+  corridors, sourced from OpenStreetMap and matched with the Transport for NSW public-road
+  level-crossing dataset for road, line and protection details. Includes pedestrian crossings
+  and rail-yard crossings that are not in the TfNSW public-road dataset; light rail/tram and
+  heritage-only lines are excluded.
+- **Layers control** in the map toolbar with saved per-device toggles for maintenance centres
+  and level crossings, plus matching legend entries. Crossings appear from zoom 8.
+- `GET /api/infrastructure` serves the generated GeoJSON bundle from
+  `static/infrastructure.json` with a one-hour public cache.
+
 ## [0.9.0-alpha] – 14 December 2026
 
 ### Added

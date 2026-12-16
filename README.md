@@ -1,6 +1,6 @@
 # 🚆 OpenRailsNSW
 
-[![Version](https://img.shields.io/badge/version-0.9.0--alpha-orange?style=flat-square)](https://github.com/tx-bers/OpenRailsNSW)
+[![Version](https://img.shields.io/badge/version-0.9.1--alpha-orange?style=flat-square)](https://github.com/tx-bers/OpenRailsNSW)
 [![Status](https://img.shields.io/badge/status-alpha-orange?style=flat-square)](#project-status)
 [![GitHub stars](https://img.shields.io/github/stars/tx-bers/OpenRailsNSW?style=flat-square&logo=github)](https://github.com/tx-bers/OpenRailsNSW/stargazers)
 [![Forks](https://img.shields.io/github/forks/tx-bers/OpenRailsNSW?style=flat-square&logo=github)](https://github.com/tx-bers/OpenRailsNSW/forks)
@@ -44,7 +44,7 @@ support? want to help? come to our discord: https://discord.gg/NsRDu8BF
 
 ## Project status
 
-**Alpha 0.9.0** — early but usable. The live map, station pages, alerts and
+**Alpha 0.9.1** — early but usable. The live map, station pages, alerts and
 rare-train spotting all work. Track a train to draw its scheduled route, see how
 fresh its last report is, and ask your own AI provider for an approximation when
 it goes quiet. Heritage and rare-event banners with AI summaries are included,
@@ -54,8 +54,11 @@ alpha.
 
 ## Changelog
 
-Latest release: **0.9.0-alpha** (14 December 2026)
+Latest release: **0.9.1-alpha** (17 December 2026)
 
+- Glowing maintenance-centre polygons on the map, with a toggle and details popup
+- Level-crossing layer from OpenStreetMap and Transport for NSW, including road, pedestrian and rail-yard crossings
+- Layers control in the map toolbar and matching legend entries
 - Discord `run-pull` bot pulls forwarded posts, embeds, images and pasted text
 - AI fleet classifier with fixed interest scores (C set 10/10, V set 8/10, 3801 6/10)
 - Banner tag shows the active event count, e.g. **5 EVENTS**
@@ -97,10 +100,12 @@ See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 	- You can choose your favourite sets(example xpt) it will then show a push notification or similar to when it is running/runs past your book marked stations or spots
 - ❔️Add freight trains
 	- add freight trains from either facebook groups or other third party sources, may be unreliable.
-- ❎️Add maintenance center areas
-	- Main areas where trains get maintained/stored will glow on the map, can be toggled 
-- ❎️Add level crossings
-	- Add most level crossings on the network, you can press a level crossing and it will show approximate time a train will pass.
+- ☑️Add maintenance center areas
+	- Main areas where trains get maintained/stored will glow on the map, can be toggled
+	- done: amber glowing polygons with facility details, toggled from the Layers control.
+- 🔶️Add level crossings
+	- Add most level crossings on the network, you can press a level crossing and it will show approximate time a train to pass.
+	- done: every active heavy-rail crossing in the OSM/TfNSW bundle with road, line and protection details. Passing-time estimates are not yet included.
 - ❔️Add Predicted routes for some runs (example from fmc to enfield to Sydenham and exiting)
 	- Using gpx tracks or similar, a line will be generated in areas where tracking might not be available(entering and exiting freight networks, this may be un reliable)
 - ❔️Add different map styles
@@ -149,7 +154,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 - JavaScript
 - Leaflet
 - OpenStreetMap
-- Transport for NSW GTFS Realtime
+- Transport for NSW GTFS Realtime and Open Data
 - Ollama, with optional Gemini/Groq/OpenRouter fallback, for event summaries
 
 ## API
@@ -163,6 +168,7 @@ OpenRailsNSW provides several endpoints:
 | `/api/stations` | List of stations |
 | `/api/stations/<id>` | Station info, upcoming trains and alerts |
 | `/api/stats` | Website visitors, views and today's totals |
+| `/api/infrastructure` | Maintenance-centre polygons and level crossings |
 | `/api/stats/badge` | shields.io badge data for the visitor counter |
 | `/api/events` | Published heritage and rare events for the banner |
 | `/api/events/admin` | Draft, published and archived events (admin token) |

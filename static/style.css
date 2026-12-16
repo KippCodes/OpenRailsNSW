@@ -1856,3 +1856,206 @@ html[data-theme="light"] .site-nav a.active:hover { color: var(--accent-ink); ba
   .site-nav a { padding: 8px 9px; gap: 0; }
   .site-nav a span { display: none; }
 }
+
+/* ---------- Infrastructure layers: maintenance centres + level crossings ---------- */
+
+.layers-control { position: relative; }
+.layers-control > button { display: grid; place-items: center; padding: 0; }
+.layers-control > button[aria-expanded="true"] { border-color: #ffb020; color: #ffc24d; }
+.layers-panel {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 9px);
+  width: 242px;
+  z-index: 1006;
+  padding: 12px 13px;
+  background: #111b26f2;
+  border: 1px solid #344453;
+  border-radius: 11px;
+  box-shadow: 0 10px 28px #0007;
+  color: #dbe5ee;
+  font-size: 12px;
+  backdrop-filter: blur(8px);
+}
+.layers-panel[hidden], .map-legend [hidden] { display: none !important; }
+.layers-title {
+  margin-bottom: 7px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  color: #8292a4;
+}
+.layer-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  cursor: pointer;
+  user-select: none;
+}
+.layer-option input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.layer-option-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.layer-swatch {
+  width: 17px;
+  height: 12px;
+  flex: none;
+  border-radius: 3px;
+}
+.layer-swatch-maint, .legend-swatch-maint {
+  background: rgba(255, 176, 32, 0.2);
+  border: 1.5px solid #ffb020;
+  box-shadow: 0 0 5px rgba(255, 176, 32, 0.9), inset 0 0 4px rgba(255, 176, 32, 0.35);
+}
+.layer-swatch-crossing {
+  width: 10px;
+  height: 10px;
+  margin: 0 3px;
+  border-radius: 50%;
+  background: #37d7ff;
+  border: 1.5px solid #07242e;
+  box-shadow: 0 0 6px rgba(55, 215, 255, 0.65);
+}
+.legend-swatch-crossing {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  margin: 0 3px;
+  border-radius: 50%;
+  background: #37d7ff;
+  border: 1.5px solid #07242e;
+  box-shadow: 0 0 5px rgba(55, 215, 255, 0.65);
+}
+.layer-count {
+  min-width: 24px;
+  padding: 1px 7px;
+  border: 1px solid #2c3d4d;
+  border-radius: 999px;
+  background: #1b2936;
+  color: #9fb0c2;
+  font-size: 10px;
+  font-weight: 800;
+  text-align: center;
+}
+.layer-count:empty { display: none; }
+.layers-hint {
+  margin-top: 7px;
+  padding-top: 8px;
+  border-top: 1px solid #243242;
+  color: #8292a4;
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+.map-legend {
+  flex-wrap: wrap;
+  max-width: min(760px, calc(100% - 36px));
+  row-gap: 5px;
+  column-gap: 11px;
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.map-legend .legend-swatch-maint { width: 15px; height: 10px; }
+.map-legend .legend-demo { margin-left: 0; }
+
+/* Glowing maintenance-centre polygons (Leaflet SVG paths). */
+.maintenance-polygon {
+  filter: drop-shadow(0 0 3px rgba(255, 176, 32, 0.95)) drop-shadow(0 0 9px rgba(255, 140, 0, 0.55));
+  transition: fill-opacity 0.16s ease;
+  animation: maintenance-glow 3.8s ease-in-out infinite;
+}
+.maintenance-polygon:hover { fill-opacity: 0.34; }
+@keyframes maintenance-glow {
+  0%, 100% { filter: drop-shadow(0 0 3px rgba(255, 176, 32, 0.9)) drop-shadow(0 0 8px rgba(255, 140, 0, 0.5)); }
+  50% { filter: drop-shadow(0 0 5px rgba(255, 190, 64, 1)) drop-shadow(0 0 14px rgba(255, 150, 20, 0.72)); }
+}
+html[data-motion="reduced"] .maintenance-polygon { animation: none; }
+
+/* Infrastructure tooltips + popups. */
+.infra-tooltip {
+  background: #0d1722f2;
+  border: 1px solid #3a4b5e;
+  border-radius: 7px;
+  box-shadow: 0 4px 14px #0006;
+  color: #eaf1f7;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 8px;
+}
+.infra-tooltip::before { display: none; }
+.infra-tooltip.tip-maint { border-color: #ffb020; color: #ffd98a; }
+.infra-tooltip.tip-crossing { border-color: #2aa9c6; color: #c9f4ff; }
+.popup-infra-link {
+  display: inline-block;
+  margin-top: 7px;
+  color: #8adfff;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.popup-infra-link:hover { text-decoration: underline; }
+.popup-kind {
+  display: inline-block;
+  margin-bottom: 5px;
+  padding: 2px 7px;
+  border: 1px solid #344453;
+  border-radius: 999px;
+  color: #a9b6c5;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+}
+.popup-kind.kind-maint { border-color: #8c6420; color: #ffc24d; }
+.popup-kind.kind-crossing { border-color: #2a6d80; color: #7fe6ff; }
+
+html[data-theme="light"] .layers-panel {
+  background: #fffffff5;
+  border-color: #cdd8e1;
+  color: #34434f;
+  box-shadow: 0 10px 26px #25384a22;
+}
+html[data-theme="light"] .layers-title,
+html[data-theme="light"] .layers-hint { color: #6b7b89; }
+html[data-theme="light"] .layers-hint { border-color: #e2e9ef; }
+html[data-theme="light"] .layer-count { background: #eef3f7; border-color: #d5dfe7; color: #4a5b6a; }
+html[data-theme="light"] .layers-control > button[aria-expanded="true"] { border-color: #e39a12; color: #b87400; }
+html[data-theme="light"] .infra-tooltip { background: #fffffff5; border-color: #b9c7d3; color: #26333f; box-shadow: 0 4px 14px #25384a22; }
+html[data-theme="light"] .infra-tooltip.tip-maint { border-color: #e39a12; color: #8a5a00; }
+html[data-theme="light"] .infra-tooltip.tip-crossing { border-color: #2aa9c6; color: #0d6178; }
+html[data-theme="light"] .popup-infra-link { color: #0b6f8d; }
+html[data-theme="light"] .popup-kind { border-color: #cdd8e1; color: #52616f; }
+html[data-theme="light"] .popup-kind.kind-maint { border-color: #d9a03a; color: #8a5a00; }
+html[data-theme="light"] .popup-kind.kind-crossing { border-color: #5eb7cc; color: #0d6178; }
+
+@media (max-width: 760px) {
+  .layers-panel {
+    width: min(238px, calc(100vw - 82px));
+    padding: 11px 12px;
+  }
+  .map-legend {
+    max-width: calc(100% - 24px);
+    padding: 7px 10px;
+    row-gap: 4px;
+    column-gap: 9px;
+  }
+  .legend-item { font-size: 9.5px; }
+  .map-controls .layers-control > button { width: 38px; height: 38px; border-radius: 9px; }
+}

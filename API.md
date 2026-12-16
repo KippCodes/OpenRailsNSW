@@ -166,6 +166,42 @@ visitor counter. Optional query parameter `metric`:
 
 This is what the visitors badge in the README uses.
 
+## Infrastructure API
+
+### `GET /api/infrastructure`
+
+Returns the map's infrastructure layers as two GeoJSON FeatureCollections. The bundle is
+generated from OpenStreetMap (via the Overpass API) and enriched with Transport for NSW
+level-crossing attributes, and is served from `static/infrastructure.json` with a one-hour
+public cache. Data is refreshed by regenerating that file; the endpoint reloads it when the
+file changes. Run `python scripts/fetch_infrastructure.py` to rebuild the bundle (it needs
+only the Python standard library and the Overpass API).
+
+| Field | Description |
+|---|---|
+| `version` | Bundle schema version |
+| `generated_at` | UTC date the bundle was built |
+| `attribution` | Required OpenStreetMap (ODbL) and TfNSW (CC BY 4.0) attribution |
+| `sources` | Source names and links |
+| `scope` | Bounding box, coverage and exclusions |
+| `stats` | Feature counts and build statistics |
+| `maintenance_centres` | GeoJSON `Polygon` features (18 sites) |
+| `level_crossings` | GeoJSON `Point` features (976 road and pedestrian crossings) |
+
+Maintenance-centre properties include `id` (`way/<id>`), `name`, `category`, `operator`,
+`status`, `osm_type`, `osm_id`, optional `wikipedia`/`wikidata`/`opening_date`. Polygons are
+rendered with a glowing amber border and can be clicked or hovered for details.
+
+Level-crossing properties include `id` (`node/<id>` or `tfnsw/<number>`), `kind` (`road` or
+`pedestrian`), `name`/`road`, `line`, `operator`, `protection`, optional `barrier`, `light`,
+`bell`, `activation`, `access`, `inventory_ref`, `tfnsw_number`, `tfnsw_section`, `locality`,
+`osm_type`, `osm_id` and `source` (`osm`, `osm+tfnsw` or `tfnsw`). OSM `railway=level_crossing`
+and `railway=crossing` nodes on active heavy rail are included, including rail-yard and
+pedestrian crossings. Light rail/tram tracks, disused, abandoned, proposed and heritage-only
+lines are excluded, except where a TfNSW public-road record supplies the crossing. TfNSW
+records are matched to OSM nodes by inventory reference, road and distance; unmatched TfNSW
+records within the bounding box are added.
+
 ## Heritage events API
 
 Published events power the scrolling banner and the blurred event popup on the map.
@@ -480,6 +516,7 @@ Errors return `ok: false` with a short `message`, and `429` when the client is r
 - Vehicle positions come from Transport for NSW.
 - Station arrivals refresh every 20 seconds and alerts every 60 seconds.
 - Timetable information comes from static GTFS data, reloaded once a day.
+- Infrastructure layers come from OpenStreetMap and Transport for NSW Open Data, bundled in `static/infrastructure.json` and cached for one hour.
 
 ## Project
 

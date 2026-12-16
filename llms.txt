@@ -4,7 +4,7 @@
 
 ## About
 
-OpenRailsNSW displays live train positions across the Sydney rail network using Transport for NSW GTFS Realtime data. Current version: **0.9.0-alpha**.
+OpenRailsNSW displays live train positions across the Sydney rail network using Transport for NSW GTFS Realtime data. Current version: **0.9.1-alpha**.
 
 Live website: https://krsrv.tail416182.ts.net/
 
@@ -15,8 +15,8 @@ Live website: https://krsrv.tail416182.ts.net/
 - HTML and CSS: interface
 - SQLite: privacy-friendly visitor analytics and heritage events
 - Leaflet: interactive map
-- OpenStreetMap: map tiles
-- Transport for NSW: live vehicle data
+- OpenStreetMap: map tiles, maintenance-centre polygons and level crossings
+- Transport for NSW: live vehicle data and level-crossing attributes
 - Ollama (optional Gemini/Groq/OpenRouter fallback): heritage event summaries
 
 ## Documentation
@@ -34,6 +34,7 @@ Live website: https://krsrv.tail416182.ts.net/
 - `/api/stations/<id>` — station details, upcoming trains and alerts.
 - `/api/stats` — website visitors, page views and today's totals.
 - `/api/stats/badge` — shields.io badge data for the visitor counter.
+- `/api/infrastructure` — maintenance-centre polygons and level crossings for the map.
 - `/api/events` – published heritage and rare events for the scrolling banner.
 - `/api/timetable` – every scheduled run for a date, including future runs.
 - `/api/runs` – active runs and their management history.
@@ -46,7 +47,9 @@ Live website: https://krsrv.tail416182.ts.net/
 - `/api/info` — project information.
 
 The site has three pages: the live map at `/`, the full network timetable at `/timetable`, and
-heritage events plus active runs at `/events`. A settings page at `/settings` holds themes,
+heritage events plus active runs at `/events`. The map includes glowing maintenance-centre
+polygons and road/pedestrian level crossings from OpenStreetMap and Transport for NSW, with a
+Layers control to toggle each. A settings page at `/settings` holds themes,
 accent colours, UX theme choices, banner preferences, a bring-your-own AI provider key and a
 changelog. Event moderation is handled by the Discord and Telegram bots; signed-in managers
 can also change run dates, details, cancellations and endings from `/events`.
