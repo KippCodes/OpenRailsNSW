@@ -169,19 +169,24 @@ This is what the visitors badge in the README uses.
 ## Heritage events API
 
 Published events power the scrolling banner and the blurred event popup on the map.
-Admin endpoints require an `X-Admin-Token` header matching `EVENTS_ADMIN_TOKEN` on the
-server. They return `503` when no token is configured and `401` when the token is wrong.
-These endpoints are used by the Telegram bot; the website does not expose admin controls or
-store the admin token. Requests that arrive through the public Funnel (or any non-loopback
-interface) are refused with `403`, so moderation only works from the server itself.
+The banner tag shows the number of active events, for example `5 EVENTS`. Bot admin endpoints
+require an `X-Admin-Token` header matching `EVENTS_ADMIN_TOKEN` on the server. They return
+`503` when no token is configured and `401` when the token is wrong. These endpoints are used
+by the Telegram and Discord bots. Requests that arrive through the public Funnel (or any
+non-loopback interface) are refused with `403`, so the bot token only works from the server
+itself. The website has a separate signed-cookie session for run management (see
+[Website admin sessions](#website-admin-sessions)); the raw token is never stored in the
+browser.
 
 ### `GET /api/events`
 
-Public list of published, non-expired events. Returns up to 10 items.
+Public list of published, non-expired events. Returns up to 10 items (`shown`) and the
+total number of active events (`count`).
 
 ```json
 {
-  "count": 1,
+  "count": 5,
+  "shown": 5,
   "server_time": 1796540400,
   "events": [
     {
@@ -197,7 +202,15 @@ Public list of published, non-expired events. Returns up to 10 items.
       "date_text": "December 2026",
       "published_at": 1796530000,
       "starts_at": null,
-      "ends_at": null
+      "ends_at": null,
+      "fleet": "V set",
+      "fleet_code": "V",
+      "fleet_family": "Intercity electric",
+      "fleet_rarity": "Legendary",
+      "interest_score": 8,
+      "interest_label": "awesome",
+      "vehicle_ref": "V set",
+      "source_kind": "discord"
     }
   ]
 }
@@ -212,6 +225,44 @@ Returns drafts, published and archived events (up to 100), including `status` an
 Body: `{"url": "https://…"}`. Fetches the article, asks the local AI (with cloud
 fallbacks) for a JSON summary and stores it as a draft. Takes up to a minute with a local
 model. Returns `201` with `{"event": {…}}`.
+
+### `POST /api/events/ingest`
+
+Publishes a forwarded post, pasted text or Discord message. The Discord bot calls this for
+every item in `run-pull`. The server combines the text with its fleet taxonomy, asks the AI
+chain for a title, banner and summary, then attaches a deterministic fleet rating.
+
+Body:
+
+```json
+{
+  "text": "Forwarded: V set 9010 on a special run to Katoomba this Saturday…",
+  "title": "V set special to Katoomba",
+  "url": "https://discord.com/channels/…",
+  "image_url": "https://…",
+  "source": "Discord · #run-pull",
+  "source_kind": "discord",
+  "external_id": "discord:channel:message",
+  "status": "published"
+}
+```
+
+`text` or `title` is required. `status` defaults to `published`; pass `draft` to stage it.
+`external_id` and a content hash are used to skip duplicates. A duplicate returns `200` with
+`{"event": {…}, "duplicate": true}`; a new event returns `201`.
+
+Fleet ratings are fixed by the taxonomy, for example:
+
+| Fleet | Rating | Score |
+|---|---|---|
+| C set | Mythic-legendary | 10/10 |
+| K set | Legendary-awesome | 8/10 |
+| V set | Legendary-awesome | 8/10 |
+| S set | Very rare-cool | 7/10 |
+| R set / New Regional Fleet (R) | Very rare-awesome | 8/10 |
+| 3801 | cool | 6/10 |
+| Waratah (A) | Common-standard | 2/10 |
+| Waratah Series 2 (B) | Common-fine | 3/10 |
 
 ### `POST /api/events`
 
@@ -234,6 +285,129 @@ Moves an event out of the public banner without deleting it.
 ### `DELETE /api/events/<id>`
 
 Deletes an event permanently.
+
+## Timetable API
+
+### `GET /api/timetable`
+
+Every scheduled trip for a Sydney date, including future runs. Returns `503` with a
+`message` while the GTFS timetable is still loading.
+
+| Query | Description |
+|---|---|
+| `date` | Local date (`YYYY-MM-DD`, `today`, `tomorrow`, `Saturday`, …). Defaults to today. |
+| `q` | Search across trip id, line, origin, destination and fleet. |
+| `fleet` | Fleet family code, e.g. `V` or `C`. |
+| `route` | Route id, e.g. `T1`. |
+| `from`, `to` | Local time window (`HH:MM` or `3:45pm`). |
+| `now` | `1` to hide runs already departed today. |
+| `notable` | `1` to show only rare, special, regional or non-revenue runs. |
+| `offset`, `limit` | Pagination; `limit` is capped at 600, default 250. |
+
+```json
+{
+  "status": "ok",
+  "date": "2026-12-15",
+  "today": "2026-12-15",
+  "server_time": 1796540400,
+  "day_total": 2134,
+  "total": 2134,
+  "offset": 0,
+  "limit": 250,
+  "items": [
+    {
+      "trip_id": "1234",
+      "service_id": "T1_Weekday",
+      "route_id": "T1",
+      "route_name": "T1",
+      "origin": "Central",
+      "destination": "Hornsby",
+      "departure": 1796542200,
+      "arrival": 1796546400,
+      "duration_minutes": 70,
+      "fleet_code": "A",
+      "fleet": "Waratah",
+      "set_name": "Waratah",
+      "carriages": 8,
+      "service_type": null,
+      "notable": false
+    }
+  ],
+  "lines": [{"route_id": "T1", "name": "T1", "color": "#F99D1C"}],
+  "fleets": [{"code": "A", "name": "Waratah"}]
+}
+```
+
+`lines` and `fleets` describe the whole day, not just the current filter, so the page can
+populate its menus consistently.
+
+## Runs API
+
+Runs reuse the events table. A run has a `run_state` (`scheduled`, `running`, `completed` or
+`cancelled`), `starts_at`, `ends_at`, `duration_minutes`, an optional manual `rating` (1–10)
+and `cancelled_reason`. The derived `phase` is `scheduled`, `running`, `past`, `completed` or
+`cancelled`; `active` is true while a published run is scheduled or running.
+
+### `GET /api/runs`
+
+Public. `state` selects `active` (default), `past`, `cancelled` or `all`; `limit` is capped at
+500. Returns `{"runs": [...], "count": n, "state": "active", "server_time": …}`.
+
+### `GET /api/runs/<id>`
+
+Public for published runs. Returns `{"run": {...}, "history": [...]}`. Each history entry has
+`action` (`created`, `details`, `edit`, `cancel`, `end`, `reactivate`), `changed_by`,
+`changed_at` and `reason`.
+
+### `POST /api/runs/<id>/details`
+
+Adds or changes the date, start, duration, end and rating. Accepts any of `date`,
+`start_time`/`start`, `duration`/`duration_minutes`, `end_time`/`end` and `rating`
+(`1`–`10` or `auto`). Missing sides are inferred: date + start builds the absolute time,
+duration or end fills the other side, and a date-only edit keeps the time of day.
+
+### `PATCH /api/runs/<id>`
+
+Edits `title`, `summary`, `banner`, `location`, `category`, the detail fields above and
+`run_state`. A `reason` is required and is saved in the run's change history.
+
+### `POST /api/runs/<id>/cancel`
+
+Body: `{"reason": "Trackwork"}`. Sets `run_state` to `cancelled` and stores the public reason.
+
+### `POST /api/runs/<id>/end`
+
+Body: optional `end_time`/`end` and `reason`. Sets `run_state` to `completed`, ends the run now
+when no end time is given, and stores the final duration.
+
+### `POST /api/runs/<id>/reactivate`
+
+Clears the cancelled state, or reopens a completed run. Body: optional `reason`.
+
+### `DELETE /api/runs/<id>`
+
+Deletes the run and its history permanently.
+
+### `POST /api/events/<id>/details`
+
+Alias of `POST /api/runs/<id>/details`, kept for the Discord bot.
+
+## Website admin sessions
+
+The website has its own manager sign-in so runs can be changed from a phone or desktop
+without copying the bot token into JavaScript. Successful sign-in sets an HttpOnly,
+SameSite=Lax Flask session cookie signed with a key derived from `EVENTS_ADMIN_TOKEN`; the
+raw token is never sent back to the browser after login.
+
+| Endpoint | Description |
+|---|---|
+| `POST /api/admin/login` | Body `{"token": "…"}`. Sets the session cookie. Rate limited to 10 attempts per IP per five minutes. |
+| `POST /api/admin/logout` | Clears the session. |
+| `GET /api/admin/session` | Returns `{"admin": true/false, "configured": true/false}`. |
+
+Run management endpoints (`PATCH /api/runs/<id>`, cancel/end/reactivate/delete and
+`POST /api/runs/<id>/details`) accept either the website session or the loopback-only bot
+token. A session is valid for 30 days.
 
 ## API key checker
 

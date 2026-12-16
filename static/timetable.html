@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>OpenRailsNSW — Timetable</title>
+  <script>
+    (function () {
+      try {
+        localStorage.removeItem('orails.adminToken');
+        localStorage.removeItem('orails.tfnswKey');
+        var saved = JSON.parse(localStorage.getItem('orails.settings') || '{}');
+        var theme = saved.theme || 'dark';
+        if (theme === 'system') {
+          theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        }
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.accent = saved.accent || 'lime';
+        document.documentElement.dataset.motion = saved.motion || 'normal';
+      } catch (err) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/pages.css">
+</head>
+<body class="page">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">OR</div>
+      <div><div class="brand-name">OpenRails<span>NSW</span></div><div class="brand-sub">SYDNEY RAIL NETWORK</div></div>
+    </div>
+    <nav class="site-nav" aria-label="Site pages">
+      <a href="/">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 20l-6-3V4l6 3 6-3 6 3v13l-6-3-6 3z"></path><path d="M9 7v13M15 4v13"></path></svg>
+        <span>Map</span>
+      </a>
+      <a href="/timetable" class="active" aria-current="page">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+        <span>Timetable</span>
+      </a>
+      <a href="/events">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4a1 1 0 0 0 1 1h3l5 4V5L8 9H5a1 1 0 0 0-1 1z"></path><path d="M17 8a5 5 0 0 1 0 8"></path></svg>
+        <span>Events</span>
+      </a>
+    </nav>
+    <div class="topbar-right">
+      <div class="top-status"><span class="status-dot live"></span><span>Scheduled network</span></div>
+      <a class="settings-link" href="/settings" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10.6 3.09V3a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 16.11 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.4 9v.09A1.65 1.65 0 0 0 21.91 10.6H22a2 2 0 1 1 0 4h-.09A1.65 1.65 0 0 0 19.4 15z"></path>
+        </svg>
+      </a>
+    </div>
+  </header>
+
+  <main class="page-main">
+    <section class="page-hero">
+      <div>
+        <div class="eyebrow">NETWORK TIMETABLE</div>
+        <h1>Every scheduled run</h1>
+        <p>Browse every train in the GTFS timetable, including future runs. Filter by line, fleet or time, and see rare sets at a glance.</p>
+      </div>
+      <div class="page-hero-stats">
+        <div class="hero-stat"><strong id="ttShown">—</strong><span>Matching runs</span></div>
+        <div class="hero-stat"><strong id="ttDayTotal">—</strong><span>On this day</span></div>
+        <div class="hero-stat"><strong id="ttLocal">—</strong><span>Sydney time</span></div>
+      </div>
+    </section>
+
+    <section class="panel toolbar" aria-label="Timetable filters">
+      <div class="toolbar-row">
+        <div class="seg" role="group" aria-label="Change day">
+          <button id="ttPrev" type="button">‹ Prev</button>
+          <button id="ttToday" type="button">Today</button>
+          <button id="ttNext" type="button">Next ›</button>
+        </div>
+        <label class="field"><span>Date</span><input id="ttDate" type="date"></label>
+        <label class="field grow"><span>Search</span><input id="ttSearch" type="search" placeholder="Station, line, fleet or trip…" autocomplete="off"></label>
+        <label class="check"><input id="ttPast" type="checkbox"> Include past runs</label>
+        <button id="ttRefresh" class="btn" type="button">Refresh</button>
+      </div>
+      <div class="toolbar-row">
+        <label class="field"><span>Fleet</span><select id="ttFleet"><option value="">All fleets</option></select></label>
+        <label class="field"><span>Line</span><select id="ttLine"><option value="">All lines</option></select></label>
+        <label class="field"><span>From</span><input id="ttFrom" type="time"></label>
+        <label class="field"><span>To</span><input id="ttTo" type="time"></label>
+        <label class="check"><input id="ttNotable" type="checkbox"> Rare / special only</label>
+      </div>
+    </section>
+
+    <div class="tt-dayline">
+      <span id="ttRange">Showing upcoming runs</span>
+      <span id="ttStatus" class="muted tiny">Loading timetable…</span>
+    </div>
+
+    <section id="ttList" class="tt-list" aria-live="polite"></section>
+    <div class="tt-more"><button id="ttMore" class="btn" type="button" hidden>Load more runs</button></div>
+  </main>
+
+  <script src="/static/timetable.js"></script>
+</body>
+</html>

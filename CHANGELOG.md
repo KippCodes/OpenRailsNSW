@@ -3,7 +3,62 @@
 All notable changes to **OpenRailsNSW** are recorded here. The project is in alpha, so
 versions use the `0.x.y-alpha` format and may include breaking changes.
 
-## [0.7.0-alpha] — 10 December 2026
+## [0.9.0-alpha] – 14 December 2026
+
+### Added
+
+- **Timetable page** (`/timetable`) with every scheduled run on the network, including
+  future dates. Filter by line, fleet, time window, search terms and rare/special services.
+- **Events page** (`/events`) for heritage events, news, rare sightings and active runs,
+  with a read-only detail dialog and an admin manager.
+- **Active run management**: change the date, edit the title/summary with a required
+  reason, end, cancel, reactivate or delete a run. Every change is written to
+  `event_history`, and cancelled runs show their public reason.
+- Run timing fields (`run_state`, `starts_at`, `ends_at`, `duration_minutes`, `time_text`,
+  `rating`, `rating_source`) and a derived phase/active state. Ratings fall back to the
+  fleet interest score until a manager overrides them.
+- Website manager sign-in with a signed Flask session (`/api/admin/login`), separate from
+  the loopback-only bot token. Sessions last 30 days and can be cleared from the top bar.
+- `GET /api/timetable` for the network timetable, and `/api/runs` endpoints for the run
+  list, details, history and management actions.
+- Shared **Map / Timetable / Events** navigation in the top bar.
+
+### Bot changes
+
+- Discord replies now include an **Add run details** button that asks for date, start,
+  duration, end and rating. `!runs` lists active runs with buttons to change the date,
+  edit info, end, cancel or reactivate.
+- Telegram gains `/run` and `/runs`, a **Runs** menu, forwarded-post detection, and an
+  **Add run details** button on heritage drafts. The bot walks through the same date,
+  start, duration, end and rating questions.
+
+## [0.8.0-alpha] – 10 December 2026
+
+### Added
+
+- Discord `run-pull` bot in `discord_bot/` that reads forwarded messages
+  (`message_snapshots`), embeds, image attachments, referenced messages and pasted text.
+- `POST /api/events/ingest` for bot submissions, with `external_id` and content-hash
+  duplicate protection. New events are published immediately and rated before they appear.
+- Fleet interest taxonomy and fixed scores: C set 10/10, V set 8/10, 3801 6/10, plus the
+  Metro, Suburban, Intercity, Regional and Misc families. The AI picks the fleet and the
+  server applies the stable score.
+- Event cards show the fleet, rarity and rating, with **Track vehicle** when a matching train
+  is live or **See info** to open the fleet card in the sidebar. Mobile opens the fleet card
+  in its own bottom sheet.
+- The ticker tag now shows the active event count, for example **5 EVENTS**, and each item
+  carries a compact `8/10` score chip.
+- New event columns for fleet, score, source kind, external id, content hash and raw text,
+  with an automatic migration for existing `data/events.db` files.
+
+### Changed
+
+- `/api/events` returns up to 10 items but reports the total active `count` separately from
+  `shown`, and includes the new fleet and rating fields.
+- `POST /api/events/draft` still creates a Telegram draft; Discord pulls use the new ingest
+  endpoint and do not need a URL.
+
+## [0.7.0-alpha] – 10 December 2026
 
 ### Added
 

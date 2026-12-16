@@ -31,6 +31,20 @@
       <div class="brand-icon">OR</div>
       <div><div class="brand-name">OpenRails<span>NSW</span></div><div class="brand-sub">SYDNEY RAIL NETWORK</div></div>
     </div>
+    <nav class="site-nav" aria-label="Site pages">
+      <a href="/" class="active" aria-current="page">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 20l-6-3V4l6 3 6-3 6 3v13l-6-3-6 3z"></path><path d="M9 7v13M15 4v13"></path></svg>
+        <span>Map</span>
+      </a>
+      <a href="/timetable">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+        <span>Timetable</span>
+      </a>
+      <a href="/events">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4a1 1 0 0 0 1 1h3l5 4V5L8 9H5a1 1 0 0 0-1 1z"></path><path d="M17 8a5 5 0 0 1 0 8"></path></svg>
+        <span>Events</span>
+      </a>
+    </nav>
     <div class="topbar-right">
       <div class="top-status"><span id="statusDot" class="status-dot"></span><span id="statusText">Connecting…</span></div>
       <a class="settings-link" href="/settings" title="Settings" aria-label="Settings">
@@ -113,6 +127,31 @@
         <div class="tp-foot">
           <span id="tpStatus" class="tp-status">Select a train on the map.</span>
           <button id="tpStop" class="tp-stop" type="button">Stop tracking</button>
+        </div>
+      </section>
+
+      <section id="fleetPanel" class="fleet-panel" aria-labelledby="fpName" hidden>
+        <div class="tp-top">
+          <span id="fpBadge" class="fp-badge">—</span>
+          <div class="tp-ident">
+            <div class="tp-eyebrow">FLEET INFORMATION</div>
+            <h2 id="fpName">—</h2>
+            <div id="fpFamily" class="tp-route">—</div>
+          </div>
+          <button id="fpClose" class="tp-close" type="button" title="Close fleet info" aria-label="Close fleet info">✕</button>
+        </div>
+
+        <div class="fp-rating" id="fpRating">—</div>
+        <p id="fpSummary" class="fp-summary"></p>
+        <div class="tp-facts">
+          <div class="tp-fact"><span>Fleet</span><strong id="fpFleet">—</strong></div>
+          <div class="tp-fact"><span>Family</span><strong id="fpFleetFamily">—</strong></div>
+          <div class="tp-fact"><span>Rarity</span><strong id="fpRarity">—</strong></div>
+          <div class="tp-fact"><span>Interest</span><strong id="fpInterest">—</strong></div>
+        </div>
+        <div class="tp-foot">
+          <span id="fpStatus" class="tp-status">This fleet is not on the map right now.</span>
+          <button id="fpDone" class="tp-stop" type="button">Close</button>
         </div>
       </section>
 
@@ -199,7 +238,7 @@
 
       <div class="sidebar-footer">
         <span>OpenStreetMap map data</span>
-        <span id="siteStats">OpenRailsNSW · v0.7.0-alpha</span>
+        <span id="siteStats">OpenRailsNSW · v0.9.0-alpha</span>
       </div>
     </aside>
 
@@ -271,7 +310,11 @@
       <div id="eventMeta" class="event-meta"></div>
       <p id="eventSummary" class="event-summary"></p>
       <div class="event-actions">
-        <a id="eventMore" class="event-more" href="#" target="_blank" rel="noopener noreferrer">More info <span aria-hidden="true">↗</span></a>
+        <div class="event-action-main">
+          <a id="eventMore" class="event-more" href="#" target="_blank" rel="noopener noreferrer">More info <span aria-hidden="true">↗</span></a>
+          <button id="eventTrack" class="event-track" type="button" hidden>Track vehicle</button>
+          <button id="eventInfo" class="event-info" type="button" hidden>See info</button>
+        </div>
         <button id="eventDismiss" class="event-dismiss" type="button">Close</button>
       </div>
     </article>

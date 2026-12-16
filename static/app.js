@@ -520,6 +520,8 @@ async function trackVehicle(id) {
   selectedId = key;
   aiRequestSerial += 1;
   document.body.classList.add('tracking-train');
+  const fleetPanel = $('fleetPanel');
+  if (fleetPanel) fleetPanel.hidden = true;
 
   if (!sidebarMq.matches) setSidebarState('expanded');
   renderTrainPanel(vehicle, true);
@@ -544,6 +546,8 @@ function stopTracking() {
   document.body.classList.remove('tracking-train');
   const panel = $('trainPanel');
   if (panel) panel.hidden = true;
+  const fleetPanel = $('fleetPanel');
+  if (fleetPanel) fleetPanel.hidden = true;
   $('sideHeadTitle').textContent = 'Network overview';
 
   if (sidebarMq.matches) {
@@ -978,7 +982,7 @@ async function loadStats() {
     const visitors = Number(stats.visitors || 0);
     const label = visitors === 1 ? 'visitor' : 'visitors';
     $('siteStats').textContent =
-      `v${stats.version || '0.7.0-alpha'} · ${visitors.toLocaleString()} ${label}`;
+      `v${stats.version || '0.9.0-alpha'} · ${visitors.toLocaleString()} ${label}`;
   } catch (err) {
     // Stats are optional; keep the static version label on failure.
   }
@@ -1022,6 +1026,45 @@ sidebarMq.addEventListener('change', () => {
 
 updateSidebarButtons();
 setInterval(updateTrackedAge, 1000);
+
+/* ---------------- Hooks for event cards ---------------- */
+
+function orailsFindEventVehicles(event) {
+  if (!event) return [];
+  const code = String(event.fleet_code || event.vehicle_ref || '')
+    .trim().toUpperCase();
+  const name = String(event.fleet || '').trim().toLowerCase();
+  if (!code && !name) return [];
+
+  const found = [];
+  vehicleCache.forEach((v) => {
+    const cat = String(v.vehicle_category_id || '').trim().toUpperCase();
+    const haystack = [
+      v.vehicle_category_name, v.set_name, v.trip_short_name,
+      v.run_number, v.label
+    ].map((value) => String(value || '').toLowerCase()).join(' ');
+
+    let hit = false;
+    if (code === '3801') hit = haystack.includes('3801');
+    else if (code === 'INDIAN_PACIFIC') hit = haystack.includes('indian pacific');
+    else if (code === 'HERITAGE') {
+      hit = /heritage|red rattler|blue goose|steam/.test(haystack);
+    } else if (code === 'TRACK_INSPECTION') {
+      hit = /track inspection|geometry|engineering/.test(haystack);
+    } else if (code === 'FREIGHT') hit = /freight|intermodal/.test(haystack);
+    else if (code) {
+      hit = cat === code || (name && haystack.includes(name));
+    }
+    if (hit) found.push(v);
+  });
+
+  found.sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0));
+  return found;
+}
+
+window.orailsFindEventVehicles = orailsFindEventVehicles;
+window.orailsTrackVehicle = trackVehicle;
+window.orailsSetSidebarState = setSidebarState;
 
 loadVehicles();
 loadStats();

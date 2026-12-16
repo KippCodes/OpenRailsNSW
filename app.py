@@ -23,7 +23,7 @@ from urllib.parse import urlparse, quote
 from zoneinfo import ZoneInfo
 
 import requests
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, request, send_from_directory, session
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -55,13 +55,24 @@ ALERT_REFRESH_SECONDS = max(30, int(os.getenv("ALERT_REFRESH_SECONDS", "60")))
 STATIC_RETRY_SECONDS = 300
 UPCOMING_ALERT_WINDOW = 72 * 3600
 
-APP_VERSION = "0.7.0-alpha"
+APP_VERSION = "0.9.0-alpha"
 BASE_DIR = Path(__file__).resolve().parent
 ANALYTICS_DB = Path(os.getenv("ANALYTICS_DB", BASE_DIR / "data" / "analytics.db"))
 
 # Heritage / rare-event submissions.
 EVENTS_DB = Path(os.getenv("EVENTS_DB", BASE_DIR / "data" / "events.db"))
 EVENTS_ADMIN_TOKEN = os.getenv("EVENTS_ADMIN_TOKEN", "").strip()
+# Signed browser sessions for the run manager. The key is derived from the
+# admin token so it survives restarts and needs no extra secret on the server.
+app.secret_key = (
+    os.getenv("FLASK_SECRET_KEY", "").strip()
+    or hashlib.sha256(f"openrails-session:{EVENTS_ADMIN_TOKEN}".encode()).hexdigest()
+)
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+)
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2:3b")
 ARTICLE_MAX_BYTES = 2_000_000
@@ -103,6 +114,10 @@ vehicle_categories = {}  # vehicle category id -> official name
 trip_passes = {}         # trip id -> [(station id, stop id, arrival, departure)]
 agency_lookup = {}       # agency id -> operator name
 shape_lookup = {}        # shape id -> [(lat, lon), ...] ordered along the route
+calendar_lookup = {}     # service id -> weekday flags and date range
+calendar_exceptions = {} # service id -> {YYYYMMDD: "1" added | "2" removed}
+service_trips = {}       # service id -> [trip id, ...]
+_timetable_cache = {}    # YYYY-MM-DD -> sorted list of timetable runs
 static_loaded_at = 0
 static_error = None
 _static_failed_at = 0
@@ -351,6 +366,8 @@ def _download_static_gtfs():
     global station_lookup, stop_to_station, platform_labels, station_routes
     global trip_schedules, vehicle_categories, trip_passes
     global agency_lookup, shape_lookup
+    global calendar_lookup, calendar_exceptions, service_trips
+    global _timetable_cache
 
     response = requests.get(
         SCHEDULE_URL,
@@ -381,6 +398,8 @@ def _download_static_gtfs():
         categories = read_table("vehicle_categories.txt")
         agencies = read_table("agency.txt")
         shapes = read_table("shapes.txt")
+        calendars = read_table("calendar.txt")
+        calendar_dates = read_table("calendar_dates.txt")
 
         new_routes = {row["route_id"]: row for row in routes}
         new_trips = {row["trip_id"]: row for row in trips}
@@ -418,6 +437,21 @@ def _download_static_gtfs():
             index_station_routes(archive, new_trips, new_mapping)
         )
 
+        new_calendars = {row["service_id"]: row for row in calendars}
+        new_exceptions = defaultdict(dict)
+        for row in calendar_dates:
+            service_id = (row.get("service_id") or "").strip()
+            date = (row.get("date") or "").strip()
+            if service_id and re.fullmatch(r"\d{8}", date):
+                new_exceptions[service_id][date] = (
+                    (row.get("exception_type") or "").strip()
+                )
+        new_service_trips = defaultdict(list)
+        for trip_id, row in new_trips.items():
+            service_id = (row.get("service_id") or "").strip()
+            if service_id:
+                new_service_trips[service_id].append(trip_id)
+
     # Swap everything in at the end so readers never see half-built data.
     route_lookup = new_routes
     trip_lookup = new_trips
@@ -431,6 +465,10 @@ def _download_static_gtfs():
     trip_passes = new_trip_passes
     agency_lookup = new_agencies
     shape_lookup = new_shapes
+    calendar_lookup = new_calendars
+    calendar_exceptions = {key: dict(value) for key, value in new_exceptions.items()}
+    service_trips = {key: list(value) for key, value in new_service_trips.items()}
+    _timetable_cache = {}
     static_loaded_at = time.time()
 
     print(
@@ -527,6 +565,131 @@ def ensure_static_loaded_async():
     if time.time() - _static_failed_at < STATIC_RETRY_SECONDS:
         return
     threading.Thread(target=_background_static_load, daemon=True).start()
+
+
+_WEEKDAY_FIELDS = (
+    "monday", "tuesday", "wednesday", "thursday",
+    "friday", "saturday", "sunday",
+)
+
+
+def _service_active_on(service_id, day):
+    """Whether a GTFS service_id runs on a local calendar date."""
+    key = day.strftime("%Y%m%d")
+    exceptions = calendar_exceptions.get(service_id)
+    if exceptions and key in exceptions:
+        return exceptions[key] == "1"
+
+    entry = calendar_lookup.get(service_id)
+    if not entry:
+        # Feeds that only use calendar_dates.txt have no base calendar row.
+        return False
+    start = (entry.get("start_date") or "").strip()
+    end = (entry.get("end_date") or "").strip()
+    if start and key < start:
+        return False
+    if end and key > end:
+        return False
+    return (entry.get(_WEEKDAY_FIELDS[day.weekday()]) or "0").strip() == "1"
+
+
+def _timetable_for_date(day):
+    """Every scheduled trip that runs on a local date, sorted by departure.
+
+    The list is cached per date because a weekday has a few thousand trips and
+    the page pages through them. Build cost is one pass over the active
+    service ids, not the whole 84k-trip table.
+    """
+    cache_key = day.isoformat()
+    cached = _timetable_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    if not service_trips or not trip_schedules:
+        return []
+
+    midnight = int(
+        datetime.combine(day, datetime.min.time(), tzinfo=LOCAL_TIMEZONE).timestamp()
+    )
+    runs = []
+    for service_id, trip_ids in service_trips.items():
+        if not _service_active_on(service_id, day):
+            continue
+        for trip_id in trip_ids:
+            schedule = trip_schedules.get(trip_id)
+            if not schedule or not schedule[0]:
+                continue
+            stop_ids, arrivals, departures = schedule
+
+            first_index = None
+            for index in range(len(stop_ids)):
+                if departures[index] >= 0 or arrivals[index] >= 0:
+                    first_index = index
+                    break
+            if first_index is None:
+                continue
+            start_seconds = (
+                departures[first_index]
+                if departures[first_index] >= 0
+                else arrivals[first_index]
+            )
+
+            last_index = None
+            for index in range(len(stop_ids) - 1, -1, -1):
+                if arrivals[index] >= 0 or departures[index] >= 0:
+                    last_index = index
+                    break
+            if last_index is None:
+                continue
+            end_seconds = (
+                arrivals[last_index]
+                if arrivals[last_index] >= 0
+                else departures[last_index]
+            )
+
+            trip_info = trip_lookup.get(trip_id, {})
+            route_id = trip_info.get("route_id") or ""
+            route_info = route_lookup.get(route_id, {})
+            category = (trip_info.get("vehicle_category_id") or "").strip()
+            details = get_train_details(category)
+            service_type = _service_type(trip_info)
+            route_name = (
+                route_info.get("route_short_name")
+                or service_type
+                or route_info.get("route_long_name")
+                or route_id
+            )
+
+            runs.append({
+                "trip_id": trip_id,
+                "service_id": service_id,
+                "route_id": route_id,
+                "route_name": route_name,
+                "route_long_name": route_info.get("route_long_name"),
+                "route_color": _hex_colour(route_info.get("route_color")),
+                "origin": _trip_stop_name(stop_ids[first_index]) or "Unknown",
+                "destination": (
+                    _trip_stop_name(stop_ids[last_index])
+                    or (trip_info.get("trip_headsign") or "").strip()
+                    or "Unknown"
+                ),
+                "headsign": (trip_info.get("trip_headsign") or "").strip() or None,
+                "departure": midnight + start_seconds,
+                "arrival": midnight + end_seconds,
+                "duration_minutes": max(0, int(round((end_seconds - start_seconds) / 60))),
+                "fleet_code": category[:1].upper() if category else None,
+                "fleet": _category_name(category) or details["set_name"],
+                "set_name": details["set_name"],
+                "carriages": details["carriages"],
+                "service_type": service_type,
+                "notable": _is_notable_trip(trip_info),
+            })
+
+    runs.sort(key=lambda run: (run["departure"], run["trip_id"]))
+    _timetable_cache[cache_key] = runs
+    if len(_timetable_cache) > 8:
+        for old_key in sorted(_timetable_cache)[:-8]:
+            _timetable_cache.pop(old_key, None)
+    return runs
 
 
 def get_train_details(category):
@@ -1632,11 +1795,77 @@ def _ensure_events():
                     ai INTEGER NOT NULL DEFAULT 0,
                     created_at INTEGER NOT NULL,
                     published_at INTEGER,
-                    created_by TEXT
+                    created_by TEXT,
+                    fleet TEXT,
+                    fleet_code TEXT,
+                    fleet_family TEXT,
+                    fleet_rarity TEXT,
+                    interest_score INTEGER,
+                    interest_label TEXT,
+                    vehicle_ref TEXT,
+                    source_kind TEXT,
+                    external_id TEXT,
+                    content_hash TEXT,
+                    raw_text TEXT,
+                    run_state TEXT NOT NULL DEFAULT 'scheduled',
+                    duration_minutes INTEGER,
+                    rating INTEGER,
+                    rating_source TEXT,
+                    time_text TEXT,
+                    updated_at INTEGER,
+                    cancelled_reason TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_events_status
                     ON events(status, published_at);
+                CREATE TABLE IF NOT EXISTS event_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_id INTEGER NOT NULL,
+                    changed_at INTEGER NOT NULL,
+                    changed_by TEXT,
+                    action TEXT NOT NULL,
+                    reason TEXT,
+                    details TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_event_history_event
+                    ON event_history(event_id, changed_at);
                 """
+            )
+            columns = {
+                row[1] for row in conn.execute("PRAGMA table_info(events)")
+            }
+            for name, kind in (
+                ("fleet", "TEXT"),
+                ("fleet_code", "TEXT"),
+                ("fleet_family", "TEXT"),
+                ("fleet_rarity", "TEXT"),
+                ("interest_score", "INTEGER"),
+                ("interest_label", "TEXT"),
+                ("vehicle_ref", "TEXT"),
+                ("source_kind", "TEXT"),
+                ("external_id", "TEXT"),
+                ("content_hash", "TEXT"),
+                ("raw_text", "TEXT"),
+                ("run_state", "TEXT NOT NULL DEFAULT 'scheduled'"),
+                ("duration_minutes", "INTEGER"),
+                ("rating", "INTEGER"),
+                ("rating_source", "TEXT"),
+                ("time_text", "TEXT"),
+                ("updated_at", "INTEGER"),
+                ("cancelled_reason", "TEXT"),
+            ):
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE events ADD COLUMN {name} {kind}")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_events_external "
+                "ON events(external_id) WHERE external_id IS NOT NULL"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_events_hash "
+                "ON events(content_hash)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_events_run_state "
+                "ON events(status, run_state, starts_at)"
             )
             conn.commit()
         finally:
@@ -1649,6 +1878,40 @@ def _event_dict(row):
         return None
     data = {key: row[key] for key in row.keys()}
     data["ai"] = bool(data.get("ai"))
+
+    # Run phase is derived so old rows and bot-created rows behave the same.
+    now = int(time.time())
+    state = (data.get("run_state") or "scheduled").lower()
+    start = data.get("starts_at")
+    end = data.get("ends_at")
+    if state in ("cancelled", "completed"):
+        phase = state
+    elif start and now < int(start):
+        phase = "scheduled"
+    elif start and (not end or now <= int(end)):
+        phase = "running"
+    elif end and now > int(end):
+        phase = "past"
+    else:
+        phase = "scheduled"
+    data["phase"] = phase
+    data["active"] = (
+        data.get("status") == "published"
+        and phase in ("scheduled", "running")
+    )
+
+    # The run rating falls back to the fleet interest score until edited.
+    rating = data.get("rating")
+    if rating is None and data.get("interest_score") is not None:
+        rating = data["interest_score"]
+        source = data.get("rating_source") or "auto"
+    else:
+        source = data.get("rating_source") or ("manual" if rating is not None else None)
+    data["rating_effective"] = rating
+    data["rating_source_effective"] = source
+
+    if data.get("duration_minutes") is None and start and end:
+        data["duration_minutes"] = max(0, int(round((int(end) - int(start)) / 60)))
     return data
 
 
@@ -1659,6 +1922,39 @@ def _get_event(event_id):
         try:
             row = conn.execute(
                 "SELECT * FROM events WHERE id = ?", (event_id,)
+            ).fetchone()
+        finally:
+            conn.close()
+    return _event_dict(row)
+
+
+def _event_by_external(external_id):
+    if not external_id:
+        return None
+    _ensure_events()
+    with _events_lock:
+        conn = _events_connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM events WHERE external_id = ?", (external_id,)
+            ).fetchone()
+        finally:
+            conn.close()
+    return _event_dict(row)
+
+
+def _recent_event_by_hash(content_hash, window_seconds=7 * 24 * 3600):
+    if not content_hash:
+        return None
+    cutoff = int(time.time()) - window_seconds
+    _ensure_events()
+    with _events_lock:
+        conn = _events_connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM events WHERE content_hash = ? AND created_at >= ? "
+                "ORDER BY id DESC LIMIT 1",
+                (content_hash, cutoff),
             ).fetchone()
         finally:
             conn.close()
@@ -1702,8 +1998,13 @@ def _create_event(fields, status="draft", created_by="admin"):
                 INSERT INTO events(
                     title, banner, summary, url, category, source, image_url,
                     location, date_text, starts_at, ends_at, status, ai,
-                    created_at, published_at, created_by
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    created_at, published_at, created_by, fleet, fleet_code,
+                    fleet_family, fleet_rarity, interest_score, interest_label,
+                    vehicle_ref, source_kind, external_id, content_hash, raw_text,
+                    run_state, duration_minutes, rating, rating_source, time_text,
+                    updated_at, cancelled_reason
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     fields["title"],
@@ -1722,6 +2023,24 @@ def _create_event(fields, status="draft", created_by="admin"):
                     now,
                     published_at,
                     created_by,
+                    fields.get("fleet"),
+                    fields.get("fleet_code"),
+                    fields.get("fleet_family"),
+                    fields.get("fleet_rarity"),
+                    _stamp(fields.get("interest_score")),
+                    fields.get("interest_label"),
+                    fields.get("vehicle_ref"),
+                    fields.get("source_kind"),
+                    fields.get("external_id"),
+                    fields.get("content_hash"),
+                    fields.get("raw_text"),
+                    fields.get("run_state") or "scheduled",
+                    _stamp(fields.get("duration_minutes")),
+                    _stamp(fields.get("rating")),
+                    fields.get("rating_source"),
+                    fields.get("time_text"),
+                    now,
+                    fields.get("cancelled_reason"),
                 ),
             )
             conn.commit()
@@ -1756,10 +2075,17 @@ def _set_event_status(event_id, status):
 
 def _update_event(event_id, updates):
     _ensure_events()
-    allowed = {"title", "banner", "summary", "category", "location", "date_text"}
+    allowed = {
+        "title", "banner", "summary", "category", "location", "date_text",
+        "fleet", "fleet_code", "fleet_family", "fleet_rarity",
+        "interest_score", "interest_label", "vehicle_ref",
+        "starts_at", "ends_at", "duration_minutes", "rating",
+        "rating_source", "time_text", "run_state", "cancelled_reason",
+    }
     updates = {key: value for key, value in updates.items() if key in allowed}
     if not updates:
         return _get_event(event_id)
+    updates["updated_at"] = int(time.time())
     assignments = ", ".join(f"{key} = ?" for key in updates)
     with _events_lock:
         conn = _events_connect()
@@ -1775,11 +2101,59 @@ def _update_event(event_id, updates):
     return _get_event(event_id) if changed else None
 
 
+def _record_event_change(event_id, action, changed_by=None, reason=None, details=None):
+    """Append an audit entry so every date/info change keeps its reason."""
+    _ensure_events()
+    with _events_lock:
+        conn = _events_connect()
+        try:
+            conn.execute(
+                "INSERT INTO event_history(event_id, changed_at, changed_by, action, reason, details) "
+                "VALUES(?, ?, ?, ?, ?, ?)",
+                (
+                    event_id,
+                    int(time.time()),
+                    (changed_by or "admin")[:80],
+                    (action or "update")[:40],
+                    (reason or "")[:600] or None,
+                    json.dumps(details, ensure_ascii=False)[:4000] if details else None,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def _event_history(event_id, limit=60):
+    _ensure_events()
+    with _events_lock:
+        conn = _events_connect()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM event_history WHERE event_id = ? "
+                "ORDER BY changed_at DESC, id DESC LIMIT ?",
+                (event_id, max(1, min(int(limit or 60), 200))),
+            ).fetchall()
+        finally:
+            conn.close()
+    history = []
+    for row in rows:
+        item = {key: row[key] for key in row.keys()}
+        if item.get("details"):
+            try:
+                item["details"] = json.loads(item["details"])
+            except (TypeError, ValueError):
+                pass
+        history.append(item)
+    return history
+
+
 def _delete_event(event_id):
     _ensure_events()
     with _events_lock:
         conn = _events_connect()
         try:
+            conn.execute("DELETE FROM event_history WHERE event_id = ?", (event_id,))
             cur = conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
             conn.commit()
             changed = cur.rowcount
@@ -2140,6 +2514,167 @@ def _clean(value, limit):
     return " ".join(str(value or "").split())[:limit].strip()
 
 
+# Fleet interest taxonomy. Each entry is the fleet name, its family, the rarity
+# tier, the interest adjective and a 1-10 score used by the website. The scores
+# for the example fleets are fixed: V set 8/10, C set 10/10 and 3801 6/10.
+FLEET_TAXONOMY = {
+    "AM": {
+        "name": "Metro AM", "family": "Metro",
+        "rarity": "Common", "flair": "standard", "score": 2,
+    },
+    "A": {
+        "name": "Waratah (A)", "family": "Suburban 3/4",
+        "rarity": "Common", "flair": "standard", "score": 2,
+    },
+    "B": {
+        "name": "Waratah Series 2 (B)", "family": "Suburban 3/4",
+        "rarity": "Common", "flair": "fine", "score": 3,
+    },
+    "M": {
+        "name": "Millennium (M)", "family": "Suburban 3/4",
+        "rarity": "Rare", "flair": "neat", "score": 5,
+    },
+    "T": {
+        "name": "Tangara (T)", "family": "Suburban 3/4",
+        "rarity": "Uncommon", "flair": "neat", "score": 5,
+    },
+    "C": {
+        "name": "C set", "family": "Suburban 2",
+        "rarity": "Mythic", "flair": "legendary", "score": 10,
+    },
+    "K": {
+        "name": "K set", "family": "Suburban 2",
+        "rarity": "Legendary", "flair": "awesome", "score": 8,
+    },
+    "S": {
+        "name": "S set", "family": "Suburban 2",
+        "rarity": "Very rare", "flair": "cool", "score": 7,
+    },
+    "D": {
+        "name": "Mariyung (D)", "family": "Intercity electric",
+        "rarity": "Uncommon", "flair": "fine", "score": 4,
+    },
+    "H": {
+        "name": "OSCAR (H)", "family": "Intercity electric",
+        "rarity": "Rare", "flair": "fine", "score": 5,
+    },
+    "V": {
+        "name": "V set", "family": "Intercity electric",
+        "rarity": "Legendary", "flair": "awesome", "score": 8,
+    },
+    "J": {
+        "name": "Hunter (J)", "family": "Intercity diesel",
+        "rarity": "Rare", "flair": "cool", "score": 6,
+    },
+    "N": {
+        "name": "Endeavour (N)", "family": "Intercity diesel",
+        "rarity": "Rare", "flair": "neat", "score": 5,
+    },
+    "P": {
+        "name": "Xplorer (P)", "family": "Regional",
+        "rarity": "Rare", "flair": "cool", "score": 6,
+    },
+    "X": {
+        "name": "XPT (X)", "family": "Regional",
+        "rarity": "Uncommon", "flair": "cool", "score": 5,
+    },
+    "R": {
+        "name": "New Regional Fleet (R)", "family": "Regional",
+        "rarity": "Very rare", "flair": "awesome", "score": 8,
+    },
+    "INDIAN_PACIFIC": {
+        "name": "Indian Pacific", "family": "Misc",
+        "rarity": "Legendary", "flair": "cool", "score": 8,
+    },
+    "HERITAGE": {
+        "name": "Heritage", "family": "Misc",
+        "rarity": "Very rare", "flair": "legendary", "score": 9,
+    },
+    "TRACK_INSPECTION": {
+        "name": "Track inspection", "family": "Misc",
+        "rarity": "Non-timetabled", "flair": "legendary", "score": 8,
+    },
+    "FREIGHT": {
+        "name": "Freight", "family": "Misc",
+        "rarity": "Uncommon", "flair": "cool", "score": 5,
+    },
+    "3801": {
+        "name": "3801", "family": "Steam",
+        "rarity": "Heritage", "flair": "cool", "score": 6,
+    },
+}
+
+# Most specific first: 3801 before heritage, set codes before generic words.
+_FLEET_PATTERNS = (
+    ("3801", r"\b3801\b"),
+    ("INDIAN_PACIFIC", r"\bindian\s+pacific\b"),
+    ("TRACK_INSPECTION", r"\btrack\s+inspection\b|\btrack\s+geometry\b"
+                         r"|\bnon[- ]timetabled\b"),
+    ("V", r"\bv\s*sets?\b|\bvset\b"),
+    ("C", r"\bc\s*sets?\b|\bcset\b"),
+    ("K", r"\bk\s*sets?\b|\bkset\b"),
+    ("S", r"\bs\s*sets?\b|\bsset\b"),
+    ("B", r"\bwaratah\s+series\s+2\b|\bb\s*sets?\b|\bbset\b"),
+    ("A", r"\bwaratah\b|\ba\s*sets?\b|\baset\b"),
+    ("M", r"\bmillennium\b|\bm\s*sets?\b|\bmset\b"),
+    ("T", r"\btangara\b|\bt\s*sets?\b|\btset\b"),
+    ("D", r"\bmariyung\b|\bd\s*sets?\b|\bdset\b"),
+    ("H", r"\boscar\b|\bh\s*sets?\b|\bhset\b"),
+    ("J", r"\bhunter\b|\bj\s*sets?\b|\bjset\b"),
+    ("N", r"\bendeavour\b|\bn\s*sets?\b|\bnset\b"),
+    ("P", r"\bxplorer\b|\bp\s*sets?\b|\bpset\b"),
+    ("X", r"\bxpt\b|\bx\s*sets?\b|\bxset\b"),
+    ("R", r"\bnew regional fleet\b|\br\s*sets?\b|\brset\b"),
+    ("AM", r"\bam\s*sets?\b|\bamset\b|\balstom\s+metropolis\b"
+             r"|\bmetro\s+train\b"),
+    ("FREIGHT", r"\bfreight\b|\bcontainer\s+train\b|\bintermodal\b"),
+    ("HERITAGE", r"\bheritage\b|\bred\s+rattler\b|\bblue\s+goose\b"
+                  r"|\bsteam\s+locomotives?\b|\bvintage\s+train\b"),
+)
+
+
+def _detect_fleet(text):
+    """Return a FLEET_TAXONOMY key, or None, for the first notable fleet."""
+    haystack = str(text or "")
+    if not haystack.strip():
+        return None
+    for key, pattern in _FLEET_PATTERNS:
+        if re.search(pattern, haystack, re.I):
+            return key
+    return None
+
+
+def _fleet_fields(key):
+    entry = FLEET_TAXONOMY.get(key)
+    if not entry:
+        return {}
+    return {
+        "fleet": entry["name"],
+        "fleet_code": key,
+        "fleet_family": entry["family"],
+        "fleet_rarity": entry["rarity"],
+        "interest_label": entry["flair"],
+        "interest_score": entry["score"],
+        "vehicle_ref": entry["name"],
+    }
+
+
+def _fleet_prompt_lines():
+    """Compact taxonomy text for the AI prompt."""
+    lines = []
+    for key, entry in FLEET_TAXONOMY.items():
+        lines.append(
+            f"- {entry['name']} ({key}): {entry['family']}, "
+            f"{entry['rarity']}-{entry['flair']}, {entry['score']}/10"
+        )
+    return "\n".join(lines)
+
+
+def _content_hash(text):
+    compact = " ".join(str(text or "").lower().split())
+    return hashlib.sha256(compact.encode("utf-8", "ignore")).hexdigest()[:40]
+
+
 _NOTABLE_TRAINS = (
     (r"\bV sets?\b", "V set"),
     (r"\bS sets?\b", "S set"),
@@ -2238,7 +2773,7 @@ def _normalise_event(data, article, ai):
         "title": title,
         "banner": banner,
         "summary": summary,
-        "url": article["url"],
+        "url": article.get("url") or "",
         "category": category,
         "source": article.get("source"),
         "image_url": article.get("image_url"),
@@ -2248,29 +2783,12 @@ def _normalise_event(data, article, ai):
     }
 
 
-def _summarise_article(article):
-    prompt = f"""You write short notices for a live Sydney train map.
+def _ai_summary_json(prompt):
+    """Ask the local model first, then the configured cloud providers.
 
-Summarise the article below for a heritage or rare-train event. Reply with strict JSON only:
-{{"title": "...", "banner": "...", "summary": "...", "category": "heritage|rare|event", "location": "...", "date_text": "..."}}
-
-Rules:
-- "title": clear event title, max 80 characters. Remove any site-name suffix.
-- "banner": one scrolling-banner line, max 140 characters. Start with the event name, then the most interesting detail (named heritage/rare trains, dates, location).
-- "summary": two sentences, max 70 words. Include what, when and where.
-- If the article names specific trains or fleet types (for example V set, S set, steam locomotive, Red Rattler), include those names.
-- "location" and "date_text": copy facts from the article, or null.
-- Use only facts in the article. Do not invent train types, dates or locations.
-- If it is not a heritage or rare rail event, still summarise it and use category "event".
-
-Article title: {article.get('title', '')}
-Article description: {article.get('description', '')}
-Article URL: {article.get('url', '')}
-
-Article text:
-{article.get('text', '')}
-"""
-
+    Returns a ``(data, provider_name)`` pair. ``data`` is ``None`` when every
+    provider failed or returned something that was not a JSON object.
+    """
     providers = [
         ("local", lambda: _ollama_summary(prompt)),
         ("gemini", lambda: _gemini_summary(prompt)),
@@ -2306,10 +2824,591 @@ Article text:
         data = _json_object(raw)
         if data and (data.get("title") or data.get("summary")):
             print(f"Event summary generated with {name}")
-            return _normalise_event(data, article, ai=True)
+            return data, name
+    return None, None
+
+
+def _pull_prompt(article):
+    text = str(article.get("text") or "")[:6000]
+    hint_key = article.get("fleet_hint")
+    hint = FLEET_TAXONOMY.get(hint_key)
+    hint_line = ""
+    if hint:
+        hint_line = (
+            f"\nKeyword scan matched: {hint['name']} ({hint['family']}, "
+            f"{hint['rarity']}-{hint['flair']}, {hint['score']}/10). "
+            "Prefer this unless the post clearly names something rarer.\n"
+        )
+    return f"""You read posts forwarded into a Sydney rail-spotting channel and turn
+them into short event notices for a live train map.
+
+Reply with strict JSON only, no markdown:
+{{"title": "...", "banner": "...", "summary": "...", "category": "heritage|rare|event", "location": "...", "date_text": "...", "fleet_key": "V|C|K|S|A|B|M|T|D|H|J|N|P|X|R|AM|3801|INDIAN_PACIFIC|HERITAGE|TRACK_INSPECTION|FREIGHT|null", "interest_score": 1, "interest_label": "standard|fine|neat|cool|awesome|legendary"}}
+
+Fleet interest taxonomy (family, rarity-flair, score):
+{_fleet_prompt_lines()}
+{hint_line}
+Rules:
+- "title": clear event title, max 80 characters. Remove site names and "Forwarded from".
+- "banner": one scrolling-banner line, max 160 characters. Start with the fleet
+  or event name, then the most interesting detail, then the score like "8/10".
+- "summary": two sentences, max 70 words. Include what, when and where.
+- Pick exactly one fleet_key: the most interesting fleet named in the post. Use
+  the taxonomy's rarity, flair and score for that fleet.
+- Never name a fleet, operator or event that is not already in the post. If the
+  post only mentions 3801, do not mention Indian Pacific, V set, heritage trains
+  or any other fleet.
+- If no fleet is recognisable, use fleet_key null and interest_score 4 with
+  interest_label "neat".
+- Do not invent train types, dates, locations or scores.
+- Use category "heritage" for heritage trains and named steam locomotives,
+  "rare" for rare fleet sightings and "event" for everything else.
+
+Post text:
+{text}
+"""
+
+
+def _summarise_article(article):
+    if article.get("kind") == "pull":
+        prompt = _pull_prompt(article)
+    else:
+        prompt = f"""You write short notices for a live Sydney train map.
+
+Summarise the article below for a heritage or rare-train event. Reply with strict JSON only:
+{{"title": "...", "banner": "...", "summary": "...", "category": "heritage|rare|event", "location": "...", "date_text": "..."}}
+
+Rules:
+- "title": clear event title, max 80 characters. Remove any site-name suffix.
+- "banner": one scrolling-banner line, max 140 characters. Start with the event name, then the most interesting detail (named heritage/rare trains, dates, location).
+- "summary": two sentences, max 70 words. Include what, when and where.
+- If the article names specific trains or fleet types (for example V set, S set, steam locomotive, Red Rattler), include those names.
+- "location" and "date_text": copy facts from the article, or null.
+- Use only facts in the article. Do not invent train types, dates or locations.
+- If it is not a heritage or rare rail event, still summarise it and use category "event".
+
+Article title: {article.get('title', '')}
+Article description: {article.get('description', '')}
+Article URL: {article.get('url', '')}
+
+Article text:
+{article.get('text', '')}
+"""
+
+    data, _provider = _ai_summary_json(prompt)
+    if data:
+        return _normalise_event(data, article, ai=True), data
 
     print("Event summary fell back to page metadata")
-    return _normalise_event({}, article, ai=False)
+    return _normalise_event({}, article, ai=False), {}
+
+
+def _text_title(text, limit=120):
+    lines = [part.strip() for part in str(text or "").splitlines() if part.strip()]
+    cleaned = []
+    for line in lines:
+        line = re.sub(r"^(forwarded( from [^:]+)?|fwd)\s*:?\s*", "", line, flags=re.I)
+        if line and not re.match(r"^https?://\S+$", line):
+            cleaned.append(line)
+    candidate = cleaned[0] if cleaned else " ".join(str(text or "").split())
+    if len(candidate) > limit:
+        candidate = candidate[:limit].rsplit(" ", 1)[0].rstrip(" ,.;:-")
+    return candidate or "Rail sighting"
+
+
+_STOPWORDS = {
+    "about", "after", "again", "against", "along", "also", "another", "around",
+    "because", "before", "being", "between", "both", "could", "doing", "down",
+    "during", "each", "from", "further", "have", "having", "here", "into",
+    "just", "more", "most", "much", "must", "only", "other", "over", "same",
+    "should", "some", "such", "than", "that", "their", "them", "then", "there",
+    "these", "they", "this", "those", "through", "under", "until", "very",
+    "were", "what", "when", "where", "which", "while", "will", "with", "would",
+    "your", "today", "tomorrow", "saturday", "sunday", "monday", "tuesday",
+    "wednesday", "thursday", "friday", "special", "heading", "running",
+}
+
+
+def _title_supported(title, raw_text):
+    title = _clean(title, 160)
+    if not title or title.lower() in (
+        "rail event", "rail sighting", "heritage event", "steam heritage run",
+        "heritage run", "special train", "train sighting",
+    ):
+        return False
+    lower = title.lower()
+    for tail in (
+        "heritage run", "heritage tour", "special run", "special tour",
+        "rail tour", "steam run",
+    ):
+        if lower.endswith(tail):
+            core = lower[: -len(tail)].strip(" ·-")
+            if not core or re.fullmatch(r"(3801|[a-z]\s*sets?|steam|heritage)", core):
+                return False
+    tokens = [
+        token for token in re.findall(r"[a-z0-9]+", lower)
+        if len(token) >= 4 and token not in _STOPWORDS
+    ]
+    if not tokens:
+        return True  # e.g. "C set" - short but specific
+    raw_lower = str(raw_text or "").lower()
+    hits = sum(1 for token in tokens if token in raw_lower)
+    return hits >= max(1, len(tokens) // 2)
+
+
+def _extractive_summary(text, limit=600):
+    compact = " ".join(str(text or "").split())
+    if not compact:
+        return ""
+    sentences = re.split(r"(?<=[.!?])\s+", compact)
+    chosen = []
+    words = 0
+    for sentence in sentences:
+        count = len(sentence.split())
+        if chosen and (words + count > 65 or len(" ".join(chosen)) + len(sentence) > limit - 20):
+            break
+        chosen.append(sentence)
+        words += count
+    if not chosen:
+        chosen = [compact[:limit]]
+    return " ".join(chosen)[:limit].strip()
+
+
+def _summary_supported(summary, raw_text, fleet_name):
+    summary = _clean(summary, 600)
+    if len(summary) < 25:
+        return False
+    raw_lower = str(raw_text or "").lower()
+    fleet_lower = str(fleet_name or "").lower()
+    for entry in FLEET_TAXONOMY.values():
+        name = entry["name"].lower()
+        if name in summary.lower() and name not in raw_lower and name not in fleet_lower:
+            return False
+    return True
+
+
+def _pull_banner(fields, raw_text, score, label):
+    fleet = fields.get("fleet") or ""
+    title = fields.get("title") or _text_title(raw_text, 90)
+    detail = _clean(fields.get("banner"), EVENT_TEXT_LIMIT)
+
+    stripped = re.sub(r"\b\d{1,2}\s*/\s*10\b", "", detail).strip(" ·-")
+    if len(stripped) < 35:
+        detail = title
+    if fleet and detail.lower().startswith(fleet.lower()):
+        detail = detail[len(fleet):].lstrip(" ·-")
+    if detail and detail[0].islower():
+        detail = detail[0].upper() + detail[1:]
+
+    parts = []
+    if fleet:
+        parts.append(fleet)
+    rating = f"{score}/10" + (f" {label}" if label else "")
+    parts.append(rating)
+    if detail:
+        parts.append(detail)
+    banner = " · ".join(parts)
+    if len(banner) > EVENT_TEXT_LIMIT:
+        banner = banner[:EVENT_TEXT_LIMIT].rsplit(" ", 1)[0].rstrip(" ·-")
+    return banner
+
+
+def _ingest_fields(article):
+    """Summarise a pull and attach deterministic fleet and interest metadata."""
+    fields, ai_data = _summarise_article(article)
+
+    raw_text = article.get("text") or ""
+    fleet_key = _detect_fleet(raw_text)
+    if not fleet_key:
+        candidate = str(ai_data.get("fleet_key") or "").strip().upper()
+        if candidate in FLEET_TAXONOMY:
+            fleet_key = candidate
+
+    score = None
+    label = ""
+    if fleet_key:
+        rating = _fleet_fields(fleet_key)
+        fields.update(rating)
+        score = rating.get("interest_score")
+        label = rating.get("interest_label") or ""
+    else:
+        try:
+            score = int(ai_data.get("interest_score"))
+        except (TypeError, ValueError):
+            score = None
+        if score is not None:
+            score = max(1, min(10, score))
+        label = _clean(ai_data.get("interest_label"), 20).lower()
+        if not label:
+            label = "neat"
+
+    if score is None:
+        score = 4
+    fields["interest_score"] = score
+    fields["interest_label"] = label
+
+    if not _title_supported(fields.get("title"), raw_text):
+        fields["title"] = _text_title(raw_text)
+
+    if not _summary_supported(fields.get("summary"), raw_text, fields.get("fleet")):
+        fields["summary"] = _extractive_summary(raw_text, 600)
+
+    family = fields.get("fleet_family") or ""
+    code = fields.get("fleet_code") or ""
+    if family == "Misc" and code in ("INDIAN_PACIFIC", "HERITAGE"):
+        category = "heritage"
+    elif code == "3801" or family == "Steam":
+        category = "heritage"
+    elif score >= 6:
+        category = "rare"
+    else:
+        category = fields.get("category") or "event"
+    fields["category"] = category
+
+    fields["banner"] = _pull_banner(fields, raw_text, score, label)
+    fields["ai"] = bool(ai_data) or bool(fields.get("ai"))
+    return fields
+
+
+_MONTHS = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+    "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9, "oct": 10,
+    "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+}
+_WEEKDAYS = (
+    "monday", "tuesday", "wednesday", "thursday",
+    "friday", "saturday", "sunday",
+)
+
+
+def _local_today():
+    return datetime.now(LOCAL_TIMEZONE).date()
+
+
+def _parse_date_value(value):
+    """Accept ISO dates, common day/month forms and relative day names."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(int(value), LOCAL_TIMEZONE).date()
+
+    raw = str(value).strip()
+    text = raw.lower()
+    today = _local_today()
+    if text in ("today", "now", "tonight"):
+        return today
+    if text in ("tomorrow", "tmr", "tmrw"):
+        return today + timedelta(days=1)
+    if text in ("yesterday",):
+        return today - timedelta(days=1)
+
+    # Weekday names mean the next occurrence of that day (today included).
+    for index, name in enumerate(_WEEKDAYS):
+        if text in (name, name[:3]):
+            return today + timedelta(days=(index - today.weekday()) % 7)
+
+    for fmt in (
+        "%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d", "%Y%m%d",
+        "%d %b %Y", "%d %B %Y", "%b %d %Y", "%B %d %Y",
+        "%d %b", "%d %B", "%b %d", "%B %d",
+    ):
+        try:
+            parsed = datetime.strptime(raw, fmt)
+            if "%Y" not in fmt and "%y" not in fmt:
+                parsed = parsed.replace(year=today.year)
+            return parsed.date()
+        except ValueError:
+            continue
+
+    # "Saturday 19 Dec", "19th of December 2026", etc.
+    day_match = re.search(r"(\d{1,2})(?:st|nd|rd|th)?", text)
+    if day_match:
+        day = int(day_match.group(1))
+        month = None
+        for word in re.findall(r"[a-z]+", text):
+            if word in _MONTHS:
+                month = _MONTHS[word]
+                break
+        if month:
+            year_match = re.search(r"\b(20\d{2})\b", text)
+            year = int(year_match.group(1)) if year_match else today.year
+            try:
+                candidate = datetime(year, month, day).date()
+                if "%Y" not in text and candidate < today - timedelta(days=180):
+                    candidate = datetime(year + 1, month, day).date()
+                return candidate
+            except ValueError:
+                return None
+    return None
+
+
+def _parse_time_value(value):
+    """Parse '14:30', '2:30pm', '1430' or '3pm' into (hour, minute)."""
+    if value in (None, ""):
+        return None
+    text = str(value).strip().lower().replace(".", "")
+    if re.fullmatch(r"\d{3,4}", text):
+        text = f"{int(text[:-2]):02d}:{text[-2:]}"
+    match = re.search(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", text)
+    if not match:
+        return None
+    hour = int(match.group(1))
+    minute = int(match.group(2) or 0)
+    suffix = match.group(3)
+    if suffix == "pm" and hour < 12:
+        hour += 12
+    elif suffix == "am" and hour == 12:
+        hour = 0
+    if 0 <= hour <= 23 and 0 <= minute <= 59:
+        return hour, minute
+    return None
+
+
+def _parse_duration_minutes(value):
+    """Parse '45', '45m', '1h30', '1:30' or '2 hours' into minutes."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        return max(0, int(round(value)))
+
+    text = str(value).strip().lower()
+    if not text:
+        return None
+    if re.fullmatch(r"\d{1,2}:\d{2}", text):
+        hours, minutes = text.split(":")
+        return int(hours) * 60 + int(minutes)
+    if text.isdigit():
+        return int(text)
+
+    # "1h30", "1h 30m", "2hr15"
+    combined = re.fullmatch(
+        r"(\d+(?:\.\d+)?)\s*h(?:ours?|rs?)?\s*(\d+)?\s*(?:m|ins?|inutes?)?",
+        text,
+    )
+    if combined:
+        return max(
+            0,
+            int(round(float(combined.group(1)) * 60)) + int(combined.group(2) or 0),
+        )
+
+    hours = 0
+    minutes = 0
+    hour_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\b", text)
+    minute_match = re.search(r"(\d+)\s*(?:m|min|mins|minute|minutes)\b", text)
+    if hour_match:
+        hours = float(hour_match.group(1))
+    if minute_match:
+        minutes = int(minute_match.group(1))
+    if hour_match or minute_match:
+        return max(0, int(round(hours * 60)) + minutes)
+
+    numbers = re.findall(r"\d+", text)
+    if numbers:
+        return int(numbers[0])
+    return None
+
+
+def _parse_epoch(value):
+    if value in (None, ""):
+        return None
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        pass
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=LOCAL_TIMEZONE)
+        return int(parsed.timestamp())
+    except (TypeError, ValueError):
+        return None
+
+
+def _compose_epoch(day, hour, minute):
+    return int(
+        datetime(
+            day.year, day.month, day.day, hour, minute, tzinfo=LOCAL_TIMEZONE
+        ).timestamp()
+    )
+
+
+def _format_run_date(epoch):
+    if not epoch:
+        return ""
+    return datetime.fromtimestamp(int(epoch), LOCAL_TIMEZONE).strftime("%a %d %b %Y")
+
+
+def _format_run_time(epoch):
+    if not epoch:
+        return ""
+    return datetime.fromtimestamp(int(epoch), LOCAL_TIMEZONE).strftime("%H:%M")
+
+
+def _apply_run_details(event, payload, changed_by="admin", reason=None):
+    """Merge date/start/duration/end/rating fields into a run.
+
+    Missing values are inferred in the order a person expects: date + start
+    gives an absolute time; duration or end fills the other side; a date-only
+    edit keeps the time of day. Returns the refreshed event or raises
+    ``ValueError`` when nothing usable was supplied.
+    """
+    if not event:
+        raise ValueError("Unknown run.")
+
+    payload = payload or {}
+    date_value = payload.get("date")
+    if date_value in (None, ""):
+        date_value = payload.get("date_text")
+    start_value = (
+        payload.get("start_time")
+        if payload.get("start_time") not in (None, "")
+        else payload.get("start")
+    )
+    end_value = (
+        payload.get("end_time")
+        if payload.get("end_time") not in (None, "")
+        else payload.get("end")
+    )
+    duration_value = (
+        payload.get("duration")
+        if payload.get("duration") not in (None, "")
+        else payload.get("duration_minutes")
+    )
+
+    day = _parse_date_value(date_value)
+    start = _parse_time_value(start_value)
+    end = _parse_time_value(end_value)
+    duration = _parse_duration_minutes(duration_value)
+
+    base_start = _parse_epoch(event.get("starts_at"))
+    base_end = _parse_epoch(event.get("ends_at"))
+    before = {
+        key: event.get(key)
+        for key in (
+            "date_text", "time_text", "starts_at", "ends_at",
+            "duration_minutes", "rating", "rating_source", "run_state",
+            "cancelled_reason", "title", "summary",
+        )
+    }
+
+    existing_day = (
+        datetime.fromtimestamp(base_start, LOCAL_TIMEZONE).date()
+        if base_start else None
+    )
+    target_day = day or existing_day or _local_today()
+    updates = {}
+
+    if day is not None:
+        updates["date_text"] = _format_run_date(
+            _compose_epoch(day, 0, 0) + 12 * 3600
+        )
+
+    new_start = base_start
+    if start is not None:
+        new_start = _compose_epoch(target_day, start[0], start[1])
+        updates["starts_at"] = new_start
+        updates["time_text"] = f"{start[0]:02d}:{start[1]:02d}"
+    elif day is not None and base_start:
+        old = datetime.fromtimestamp(base_start, LOCAL_TIMEZONE)
+        new_start = _compose_epoch(day, old.hour, old.minute)
+        updates["starts_at"] = new_start
+
+    if end is not None and new_start is not None:
+        end_epoch = _compose_epoch(target_day, end[0], end[1])
+        if end_epoch <= new_start:
+            end_epoch += 86400
+        updates["ends_at"] = end_epoch
+        updates["duration_minutes"] = max(0, int(round((end_epoch - new_start) / 60)))
+    elif duration is not None and new_start is not None:
+        updates["ends_at"] = new_start + duration * 60
+        updates["duration_minutes"] = duration
+    elif new_start is not None and base_end:
+        # Keep the old length when only the date or start changed.
+        span = max(0, base_end - base_start) if base_start else 0
+        if span:
+            updates["ends_at"] = new_start + span
+            updates["duration_minutes"] = max(0, int(round(span / 60)))
+    elif new_start is not None and not base_end:
+        default = duration if duration is not None else 60
+        updates["ends_at"] = new_start + default * 60
+        updates["duration_minutes"] = default
+
+    rating_value = payload.get("rating")
+    if rating_value not in (None, ""):
+        text = str(rating_value).strip().lower()
+        if text in ("auto", "self", "ai", "fleet"):
+            base_rating = event.get("interest_score")
+            if base_rating:
+                updates["rating"] = int(base_rating)
+                updates["rating_source"] = "auto"
+        else:
+            try:
+                score = int(float(text))
+            except (TypeError, ValueError):
+                score = None
+            if score is not None:
+                updates["rating"] = max(1, min(10, score))
+                updates["rating_source"] = "manual"
+
+    state = str(payload.get("run_state") or "").strip().lower()
+    if state in ("scheduled", "running", "completed", "cancelled"):
+        updates["run_state"] = state
+        if state == "cancelled":
+            updates["cancelled_reason"] = (
+                _clean(payload.get("cancelled_reason") or reason, 600) or None
+            )
+
+    if not updates:
+        raise ValueError("No run details were supplied.")
+
+    updated = _update_event(event["id"], updates)
+    after = {key: updated.get(key) for key in before}
+    _record_event_change(
+        event["id"], "details", changed_by, reason,
+        {"before": before, "after": after},
+    )
+    return updated
+
+
+def _public_event(event):
+    """Trim an event row to the fields the public pages need."""
+    keys = (
+        "id", "title", "banner", "summary", "url", "category", "source",
+        "image_url", "location", "date_text", "published_at", "starts_at",
+        "ends_at", "fleet", "fleet_code", "fleet_family", "fleet_rarity",
+        "interest_score", "interest_label", "vehicle_ref", "source_kind",
+        "run_state", "duration_minutes", "rating", "rating_source",
+        "time_text", "cancelled_reason", "phase", "active",
+        "rating_effective", "rating_source_effective", "status", "ai",
+        "created_at",
+    )
+    return {key: event.get(key) for key in keys}
+
+
+def _run_admin_allowed():
+    """True for a logged-in browser session or the loopback bot token."""
+    if session.get("admin") is True:
+        return True
+    if not EVENTS_ADMIN_TOKEN:
+        return False
+    if (request.remote_addr or "") not in ("127.0.0.1", "::1"):
+        return False
+    supplied = request.headers.get("X-Admin-Token", "").strip()
+    if not supplied:
+        auth = request.headers.get("Authorization", "")
+        if auth.lower().startswith("bearer "):
+            supplied = auth[7:].strip()
+    return bool(supplied) and secrets.compare_digest(supplied, EVENTS_ADMIN_TOKEN)
+
+
+def _run_admin_required():
+    if _run_admin_allowed():
+        return None
+    return jsonify({
+        "status": "unauthorised",
+        "message": "Sign in to manage runs.",
+    }), 401
 
 
 def _admin_required():
@@ -2318,19 +3417,17 @@ def _admin_required():
             "status": "unavailable",
             "message": "Event admin is not configured. Set EVENTS_ADMIN_TOKEN in .env.",
         }), 503
-    # Admin routes are for the Telegram bot, which runs on this host. Refuse
-    # anything that arrived through the public Funnel proxy or another network
-    # interface, even if it somehow has the token.
+    # Bot routes are for the Telegram and Discord bots running on this host.
     proxy_headers = ("X-Forwarded-For", "X-Real-IP", "Forwarded")
     if any(request.headers.get(name, "").strip() for name in proxy_headers):
         return jsonify({
             "status": "forbidden",
-            "message": "Event admin is only available from the server. Use the Telegram bot.",
+            "message": "Event admin is only available from the server.",
         }), 403
     if (request.remote_addr or "") not in ("127.0.0.1", "::1"):
         return jsonify({
             "status": "forbidden",
-            "message": "Event admin is only available from the server. Use the Telegram bot.",
+            "message": "Event admin is only available from the server.",
         }), 403
     supplied = request.headers.get("X-Admin-Token", "").strip()
     if not supplied:
@@ -2343,6 +3440,25 @@ def _admin_required():
             "message": "A valid admin token is required.",
         }), 401
     return None
+
+
+_admin_login_hits = {}
+_admin_login_lock = threading.Lock()
+
+
+def _admin_login_allowed(ip):
+    now = time.time()
+    with _admin_login_lock:
+        hits = [
+            stamp for stamp in _admin_login_hits.get(ip, [])
+            if now - stamp < 300
+        ]
+        if len(hits) >= 10:
+            _admin_login_hits[ip] = hits
+            return False
+        hits.append(now)
+        _admin_login_hits[ip] = hits
+        return True
 
 
 _key_test_hits = {}
@@ -2408,7 +3524,9 @@ def _ai_ask_allowed(ip):
 
 @app.before_request
 def _count_page_view():
-    if request.method == "GET" and request.path in ("/", "/index.html"):
+    if request.method == "GET" and request.path in (
+        "/", "/index.html", "/timetable", "/events"
+    ):
         try:
             record_visit()
         except Exception as exc:
@@ -2423,6 +3541,16 @@ def index():
 @app.get("/settings")
 def settings_page():
     return send_from_directory("static", "settings.html")
+
+
+@app.get("/timetable")
+def timetable_page():
+    return send_from_directory("static", "timetable.html")
+
+
+@app.get("/events")
+def events_page():
+    return send_from_directory("static", "events.html")
 
 
 @app.get("/api/vehicles")
@@ -2533,27 +3661,436 @@ def stats_badge():
     return response
 
 
+@app.post("/api/admin/login")
+def admin_login():
+    if not EVENTS_ADMIN_TOKEN:
+        return jsonify({
+            "status": "unavailable",
+            "message": "Admin sign-in is not configured.",
+        }), 503
+    ip = _client_ip()
+    if not _admin_login_allowed(ip):
+        return jsonify({
+            "status": "rate_limited",
+            "message": "Too many sign-in attempts. Try again in a few minutes.",
+        }), 429
+    payload = request.get_json(silent=True) or {}
+    token = str(payload.get("token") or "").strip()
+    if not token or not secrets.compare_digest(token, EVENTS_ADMIN_TOKEN):
+        return jsonify({
+            "status": "unauthorised",
+            "message": "That admin token is not valid.",
+        }), 401
+    session.permanent = True
+    session["admin"] = True
+    session["admin_at"] = int(time.time())
+    return jsonify({"ok": True, "admin": True})
+
+
+@app.post("/api/admin/logout")
+def admin_logout():
+    session.clear()
+    return jsonify({"ok": True, "admin": False})
+
+
+@app.get("/api/admin/session")
+def admin_session():
+    response = jsonify({
+        "admin": bool(session.get("admin")),
+        "configured": bool(EVENTS_ADMIN_TOKEN),
+    })
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/api/timetable")
+def timetable():
+    """Scheduled trips for a local date, with line/fleet/search filters."""
+    ensure_static_loaded_async()
+    day = _parse_date_value(request.args.get("date")) or _local_today()
+
+    if not trip_lookup or not trip_schedules or (not calendar_lookup and not calendar_exceptions):
+        return jsonify({
+            "status": "loading",
+            "message": static_error or "Timetable data is still loading.",
+            "date": day.isoformat(),
+        }), 503
+
+    runs = _timetable_for_date(day)
+    now = int(time.time())
+    q = _clean(request.args.get("q"), 80).lower()
+    fleet = _clean(request.args.get("fleet"), 8).upper()
+    route_id = _clean(request.args.get("route"), 100)
+    notable_only = str(request.args.get("notable") or "").lower() in ("1", "true", "yes")
+
+    from_value = _parse_time_value(request.args.get("from"))
+    to_value = _parse_time_value(request.args.get("to"))
+    if str(request.args.get("now") or "").lower() in ("1", "true", "yes") and day == _local_today():
+        local_now = datetime.now(LOCAL_TIMEZONE)
+        now_seconds = local_now.hour * 3600 + local_now.minute * 60
+        if from_value is None or (
+            from_value[0] * 3600 + from_value[1] * 60 < now_seconds
+        ):
+            from_value = (local_now.hour, local_now.minute)
+    from_seconds = (
+        from_value[0] * 3600 + from_value[1] * 60 if from_value else None
+    )
+    to_seconds = to_value[0] * 3600 + to_value[1] * 60 if to_value else None
+
+    filtered = []
+    for run in runs:
+        local = datetime.fromtimestamp(run["departure"], LOCAL_TIMEZONE)
+        seconds = local.hour * 3600 + local.minute * 60
+        if from_seconds is not None and seconds < from_seconds:
+            continue
+        if to_seconds is not None and seconds > to_seconds:
+            continue
+        if fleet and (run.get("fleet_code") or "") != fleet:
+            continue
+        if route_id and run.get("route_id") != route_id:
+            continue
+        if notable_only and not run.get("notable"):
+            continue
+        if q:
+            haystack = " ".join(str(run.get(key) or "") for key in (
+                "trip_id", "route_name", "route_long_name", "origin",
+                "destination", "fleet", "set_name", "service_type",
+            )).lower()
+            if q not in haystack:
+                continue
+        filtered.append(run)
+
+    try:
+        offset = max(0, int(request.args.get("offset") or 0))
+    except (TypeError, ValueError):
+        offset = 0
+    try:
+        limit = max(1, min(600, int(request.args.get("limit") or 250)))
+    except (TypeError, ValueError):
+        limit = 250
+
+    line_options = []
+    seen_lines = set()
+    for run in runs:
+        key = run.get("route_id") or ""
+        if key in seen_lines:
+            continue
+        seen_lines.add(key)
+        line_options.append({
+            "route_id": key,
+            "name": run.get("route_name") or key,
+            "color": run.get("route_color"),
+        })
+    line_options.sort(key=lambda item: str(item["name"]).lower())
+
+    fleet_options = []
+    seen_fleets = set()
+    for run in runs:
+        code = run.get("fleet_code") or ""
+        if not code or code in seen_fleets:
+            continue
+        seen_fleets.add(code)
+        fleet_options.append({"code": code, "name": run.get("fleet") or code})
+    fleet_options.sort(key=lambda item: item["name"].lower())
+
+    response = jsonify({
+        "status": "ok",
+        "date": day.isoformat(),
+        "today": _local_today().isoformat(),
+        "server_time": now,
+        "day_total": len(runs),
+        "total": len(filtered),
+        "offset": offset,
+        "limit": limit,
+        "items": filtered[offset:offset + limit],
+        "lines": line_options,
+        "fleets": fleet_options,
+    })
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/api/runs")
+def runs_list():
+    """Active runs for the events page, or a filtered run history."""
+    state = str(request.args.get("state") or "active").strip().lower()
+    try:
+        limit = max(1, min(500, int(request.args.get("limit") or 200)))
+    except (TypeError, ValueError):
+        limit = 200
+
+    if state == "all":
+        events = _list_events(limit=limit)
+    else:
+        events = _list_events("published", limit=limit)
+
+    now = int(time.time())
+    selected = []
+    for event in events:
+        phase = event.get("phase")
+        run_state = (event.get("run_state") or "scheduled").lower()
+        if state == "active":
+            if not event.get("active"):
+                continue
+        elif state == "past":
+            if run_state not in ("completed",) and phase != "past":
+                continue
+        elif state == "cancelled":
+            if run_state != "cancelled":
+                continue
+        selected.append(event)
+
+    selected.sort(key=lambda item: (
+        item.get("starts_at") is None,
+        item.get("starts_at") or 0,
+        -int(item.get("id") or 0),
+    ))
+
+    response = jsonify({
+        "runs": [_public_event(event) for event in selected],
+        "count": len(selected),
+        "state": state,
+        "server_time": now,
+    })
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/api/runs/<int:event_id>")
+def run_detail(event_id):
+    event = _get_event(event_id)
+    if not event:
+        return jsonify({
+            "status": "not_found",
+            "message": "Unknown run.",
+        }), 404
+    if event.get("status") != "published" and not _run_admin_allowed():
+        return jsonify({
+            "status": "not_found",
+            "message": "Unknown run.",
+        }), 404
+    return jsonify({
+        "run": event,
+        "history": _event_history(event_id),
+    })
+
+
+def _run_actor():
+    return "website" if session.get("admin") else "bot"
+
+
+@app.post("/api/runs/<int:event_id>/details")
+def run_details(event_id):
+    denied = _run_admin_required()
+    if denied:
+        return denied
+    event = _get_event(event_id)
+    if not event:
+        return jsonify({"status": "not_found", "message": "Unknown run."}), 404
+
+    payload = request.get_json(silent=True) or {}
+    reason = _clean(payload.get("reason"), 600) or None
+    try:
+        updated = _apply_run_details(
+            event, payload, changed_by=_run_actor(), reason=reason
+        )
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
+    return jsonify({"run": updated})
+
+
+@app.post("/api/events/<int:event_id>/details")
+def event_run_details(event_id):
+    """Alias used by the Discord bot when a post is first pulled."""
+    return run_details(event_id)
+
+
+@app.patch("/api/runs/<int:event_id>")
+def run_update(event_id):
+    denied = _run_admin_required()
+    if denied:
+        return denied
+    event = _get_event(event_id)
+    if not event:
+        return jsonify({"status": "not_found", "message": "Unknown run."}), 404
+
+    payload = request.get_json(silent=True) or {}
+    reason = _clean(payload.get("reason"), 600)
+    if not reason:
+        return jsonify({
+            "status": "error",
+            "message": "Add a short reason for the change.",
+        }), 400
+
+    updates = {}
+    for field, limit in (
+        ("title", 120), ("summary", 600), ("banner", EVENT_TEXT_LIMIT),
+        ("location", 120), ("category", 20),
+    ):
+        if field in payload:
+            value = _clean(payload.get(field), limit)
+            if field in ("title", "banner", "summary") and not value:
+                continue
+            updates[field] = value
+    if "category" in updates and updates["category"] not in ("heritage", "rare", "event"):
+        updates["category"] = "event"
+
+    detail_keys = {
+        "date", "date_text", "start", "start_time", "duration",
+        "duration_minutes", "end", "end_time", "rating", "run_state",
+    }
+    detail_payload = {key: payload[key] for key in detail_keys if key in payload}
+
+    if updates:
+        before = {key: event.get(key) for key in updates}
+        event = _update_event(event_id, updates)
+        _record_event_change(
+            event_id, "edit", _run_actor(), reason,
+            {"before": before, "after": {key: event.get(key) for key in updates}},
+        )
+
+    if detail_payload:
+        try:
+            event = _apply_run_details(
+                event, detail_payload, changed_by=_run_actor(), reason=reason
+            )
+        except ValueError as exc:
+            return jsonify({"status": "error", "message": str(exc)}), 400
+
+    if not updates and not detail_payload:
+        return jsonify({
+            "status": "error",
+            "message": "No editable fields were supplied.",
+        }), 400
+
+    return jsonify({"run": event})
+
+
+@app.post("/api/runs/<int:event_id>/cancel")
+def run_cancel(event_id):
+    denied = _run_admin_required()
+    if denied:
+        return denied
+    event = _get_event(event_id)
+    if not event:
+        return jsonify({"status": "not_found", "message": "Unknown run."}), 404
+
+    payload = request.get_json(silent=True) or {}
+    reason = _clean(payload.get("reason"), 600)
+    if not reason:
+        return jsonify({
+            "status": "error",
+            "message": "Add a reason so people know why it was cancelled.",
+        }), 400
+
+    updated = _update_event(event_id, {
+        "run_state": "cancelled",
+        "cancelled_reason": reason,
+    })
+    _record_event_change(
+        event_id, "cancel", _run_actor(), reason,
+        {"before": {"run_state": event.get("run_state")}, "after": {"run_state": "cancelled"}},
+    )
+    return jsonify({"run": updated})
+
+
+@app.post("/api/runs/<int:event_id>/end")
+def run_end(event_id):
+    denied = _run_admin_required()
+    if denied:
+        return denied
+    event = _get_event(event_id)
+    if not event:
+        return jsonify({"status": "not_found", "message": "Unknown run."}), 404
+
+    payload = request.get_json(silent=True) or {}
+    reason = _clean(payload.get("reason"), 600) or "Run ended"
+    now = int(time.time())
+    start = _parse_epoch(event.get("starts_at"))
+    end = _parse_epoch(event.get("ends_at"))
+
+    end_value = payload.get("end_time") or payload.get("end")
+    if end_value not in (None, ""):
+        parsed_end = _parse_time_value(end_value)
+        if parsed_end:
+            day = (
+                datetime.fromtimestamp(start, LOCAL_TIMEZONE).date()
+                if start else _local_today()
+            )
+            end = _compose_epoch(day, parsed_end[0], parsed_end[1])
+            if start and end <= start:
+                end += 86400
+    if end is None or end > now:
+        end = now
+
+    updates = {"run_state": "completed", "ends_at": end}
+    if start:
+        if end > start:
+            updates["duration_minutes"] = max(0, int(round((end - start) / 60)))
+        elif event.get("duration_minutes") is not None:
+            updates["duration_minutes"] = int(event["duration_minutes"])
+        else:
+            updates["duration_minutes"] = 0
+    updated = _update_event(event_id, updates)
+    _record_event_change(
+        event_id, "end", _run_actor(), reason,
+        {"before": {"run_state": event.get("run_state"), "ends_at": event.get("ends_at")},
+         "after": {"run_state": "completed", "ends_at": end}},
+    )
+    return jsonify({"run": updated})
+
+
+@app.post("/api/runs/<int:event_id>/reactivate")
+def run_reactivate(event_id):
+    denied = _run_admin_required()
+    if denied:
+        return denied
+    event = _get_event(event_id)
+    if not event:
+        return jsonify({"status": "not_found", "message": "Unknown run."}), 404
+
+    payload = request.get_json(silent=True) or {}
+    reason = _clean(payload.get("reason"), 600) or "Run reactivated"
+    now = int(time.time())
+    updates = {"run_state": "scheduled", "cancelled_reason": None}
+    end = _parse_epoch(event.get("ends_at"))
+    if end is not None and end <= now:
+        updates["ends_at"] = None
+        updates["duration_minutes"] = None
+    updated = _update_event(event_id, updates)
+    _record_event_change(
+        event_id, "reactivate", _run_actor(), reason,
+        {"before": {"run_state": event.get("run_state")}, "after": {"run_state": "scheduled"}},
+    )
+    return jsonify({"run": updated})
+
+
+@app.delete("/api/runs/<int:event_id>")
+def run_delete(event_id):
+    denied = _run_admin_required()
+    if denied:
+        return denied
+    if not _delete_event(event_id):
+        return jsonify({"status": "not_found", "message": "Unknown run."}), 404
+    return jsonify({"status": "deleted", "id": event_id})
+
+
 @app.get("/api/events")
 def events():
     now = int(time.time())
     items = [
-        event for event in _list_events("published", limit=20)
+        event for event in _list_events("published", limit=50)
         if not event.get("ends_at") or event["ends_at"] >= now - 3600
     ]
-    public = [
-        {
-            key: event[key]
-            for key in (
-                "id", "title", "banner", "summary", "url", "category",
-                "source", "image_url", "location", "date_text",
-                "published_at", "starts_at", "ends_at",
-            )
-        }
-        for event in items[:10]
-    ]
+    try:
+        shown_limit = max(1, min(50, int(request.args.get("limit") or 10)))
+    except (TypeError, ValueError):
+        shown_limit = 10
+    public = [_public_event(event) for event in items[:shown_limit]]
     response = jsonify({
         "events": public,
-        "count": len(public),
+        "count": len(items),
+        "shown": len(public),
         "server_time": now,
     })
     response.headers["Cache-Control"] = "no-store"
@@ -2587,7 +4124,7 @@ def event_draft():
 
     try:
         article = _fetch_article(url)
-        fields = _summarise_article(article)
+        fields, _ai_data = _summarise_article(article)
     except ValueError as exc:
         return jsonify({"status": "error", "message": str(exc)}), 400
     except Exception as exc:
@@ -2598,6 +4135,121 @@ def event_draft():
         }), 502
 
     event = _create_event(fields, status="draft", created_by="admin")
+    return jsonify({"event": event}), 201
+
+
+@app.post("/api/events/ingest")
+def event_ingest():
+    """Publish a pulled post (Discord, Facebook text, manual paste).
+
+    The Discord bot posts forwarded messages and pasted text here. The endpoint
+    uses the same local-first AI chain as article drafts, then attaches a
+    deterministic fleet rating so scores stay stable across model versions.
+    """
+    denied = _admin_required()
+    if denied:
+        return denied
+
+    payload = request.get_json(silent=True) or {}
+    text = str(payload.get("text") or "").strip()[:8000]
+    title_hint = _clean(payload.get("title"), 160)
+    if not text and not title_hint:
+        return jsonify({
+            "status": "error",
+            "message": "text or title is required.",
+        }), 400
+
+    external_id = _clean(payload.get("external_id"), 200) or None
+    if external_id:
+        existing = _event_by_external(external_id)
+        if existing:
+            return jsonify({
+                "event": existing,
+                "duplicate": True,
+                "reason": "external_id",
+            }), 200
+
+    content_hash = _content_hash(text or title_hint)
+    existing = _recent_event_by_hash(content_hash)
+    if existing:
+        return jsonify({
+            "event": existing,
+            "duplicate": True,
+            "reason": "content",
+        }), 200
+
+    source_kind = _clean(payload.get("source_kind"), 30).lower() or "discord"
+    url = str(payload.get("url") or "").strip()
+    if url and not re.match(r"^https?://", url, re.I):
+        url = ""
+    url = url[:1000]
+    image_url = str(payload.get("image_url") or "").strip()
+    if image_url and not re.match(r"^https?://", image_url, re.I):
+        image_url = ""
+    image_url = image_url[:2000] or None
+
+    article = {
+        "title": title_hint or text.splitlines()[0][:120],
+        "description": "",
+        "text": text or title_hint,
+        "url": url,
+        "source": _clean(payload.get("source"), 120)
+        or ("Discord" if source_kind == "discord" else source_kind.title()),
+        "image_url": image_url,
+        "kind": "pull",
+        "fleet_hint": _detect_fleet(text or title_hint),
+    }
+
+    try:
+        fields = _ingest_fields(article)
+    except Exception as exc:
+        print(f"Event ingest failed: {exc}")
+        return jsonify({
+            "status": "error",
+            "message": "Could not summarise that post.",
+        }), 502
+
+    fields.update({
+        "source_kind": source_kind,
+        "external_id": external_id,
+        "content_hash": content_hash,
+        "raw_text": text[:4000],
+    })
+    if not fields.get("location"):
+        fields["location"] = _clean(payload.get("location"), 120)
+    if not fields.get("date_text"):
+        fields["date_text"] = _clean(payload.get("date_text"), 120)
+
+    status = "draft" if payload.get("status") == "draft" else "published"
+    try:
+        event = _create_event(fields, status=status, created_by=source_kind)
+    except sqlite3.IntegrityError:
+        existing = _event_by_external(external_id)
+        if existing:
+            return jsonify({
+                "event": existing,
+                "duplicate": True,
+                "reason": "external_id",
+            }), 200
+        raise
+
+    _record_event_change(
+        event["id"], "created", source_kind, None,
+        {"title": event.get("title"), "fleet": event.get("fleet")},
+    )
+
+    # A bot may include the prompt answers in the same call.
+    if any(key in payload for key in (
+        "date", "start", "start_time", "duration", "duration_minutes",
+        "end", "end_time", "rating",
+    )):
+        try:
+            event = _apply_run_details(
+                event, payload, changed_by=source_kind, reason=None
+            )
+        except ValueError:
+            pass
+
     return jsonify({"event": event}), 201
 
 
@@ -2692,6 +4344,24 @@ def event_update(event_id):
             updates[field] = value
     if "category" in updates and updates["category"] not in ("heritage", "rare", "event"):
         updates["category"] = "event"
+
+    for field, limit in (
+        ("fleet", 80),
+        ("fleet_code", 30),
+        ("fleet_family", 60),
+        ("fleet_rarity", 40),
+        ("interest_label", 30),
+        ("vehicle_ref", 80),
+    ):
+        if field in payload:
+            updates[field] = _clean(payload.get(field), limit)
+    if "interest_score" in payload:
+        try:
+            score = int(payload.get("interest_score"))
+        except (TypeError, ValueError):
+            score = None
+        if score is not None:
+            updates["interest_score"] = max(1, min(10, score))
 
     if not updates:
         return jsonify({

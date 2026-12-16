@@ -82,14 +82,18 @@
 
   function tickerLabel(events) {
     const categories = new Set(events.map((e) => String(e.category || 'event').toLowerCase()));
+    let label;
     if (categories.size === 1) {
       const only = [...categories][0];
-      if (only === 'heritage') return 'HERITAGE';
-      if (only === 'rare') return 'RARE EVENT';
-      return 'EVENT';
+      if (only === 'heritage') label = 'HERITAGE';
+      else if (only === 'rare') label = 'RARE';
+      else label = 'EVENT';
+    } else if (categories.has('rare') && categories.has('heritage')) {
+      label = 'HERITAGE & RARE';
+    } else {
+      label = 'EVENTS';
     }
-    if (categories.has('rare') && categories.has('heritage')) return 'HERITAGE & RARE';
-    return 'EVENTS';
+    return `${events.length} ${label}`;
   }
 
   function tickerDuration(events, copies = 1) {
@@ -130,6 +134,7 @@
       const items = events.map((event) => (
         `<button class="ticker-item" type="button" data-event-id="${esc(event.id)}">` +
         (mixed ? `<span class="ticker-cat">${esc((event.category || 'event').toUpperCase())}</span>` : '') +
+        (Number(event.interest_score) ? `<span class="ticker-score">${esc(event.interest_score)}/10</span>` : '') +
         `<span>${esc(event.banner || event.title)}</span>` +
         `<span class="ticker-more">More info</span>` +
         `</button>`
@@ -188,6 +193,60 @@
     return 'RAIL EVENT';
   }
 
+  function eventVehicleMatches(event) {
+    try {
+      if (typeof window.orailsFindEventVehicles === 'function') {
+        return window.orailsFindEventVehicles(event) || [];
+      }
+    } catch (err) {}
+    return [];
+  }
+
+  function showFleetInfo(event) {
+    const panel = $('fleetPanel');
+    if (!panel) return;
+
+    const score = Number(event.interest_score || 0);
+    const rating = Number.isFinite(score) && score > 0
+      ? `${score}/10${event.interest_label ? ` · ${event.interest_label}` : ''}`
+      : 'Unrated';
+    const name = event.fleet || event.vehicle_ref || 'Fleet information';
+
+    const trainPanel = $('trainPanel');
+    if (trainPanel) trainPanel.hidden = true;
+
+    $('fpBadge').textContent = score > 0 ? `${score}/10` : '—';
+    if (score >= 10) $('fpBadge').dataset.tier = 'mythic';
+    else if (score >= 8) $('fpBadge').dataset.tier = 'legendary';
+    else if (score >= 6) $('fpBadge').dataset.tier = 'rare';
+    else $('fpBadge').dataset.tier = 'common';
+
+    $('fpName').textContent = name;
+    $('fpFamily').textContent = event.fleet_family || 'Sydney fleet';
+    $('fpRating').textContent = rating;
+    $('fpSummary').textContent = event.summary || event.banner || '';
+    $('fpFleet').textContent = name;
+    $('fpFleetFamily').textContent = event.fleet_family || '—';
+    $('fpRarity').textContent = event.fleet_rarity || '—';
+    $('fpInterest').textContent = rating;
+    $('fpStatus').textContent = 'This fleet is not on the map right now.';
+
+    panel.hidden = false;
+    if ($('sideHeadTitle')) $('sideHeadTitle').textContent = 'Fleet information';
+    if (typeof window.orailsSetSidebarState === 'function') {
+      window.orailsSetSidebarState('expanded');
+    }
+    window.dispatchEvent(new CustomEvent('orails:fleet-open'));
+  }
+
+  function closeFleetInfo() {
+    const panel = $('fleetPanel');
+    if (!panel) return;
+    panel.hidden = true;
+    if ($('sideHeadTitle')) $('sideHeadTitle').textContent = 'Network overview';
+    window.dispatchEvent(new CustomEvent('orails:fleet-close'));
+  }
+
   function openEvent(event) {
     state.current = event;
     state.lastFocus = document.activeElement;
@@ -199,6 +258,12 @@
     const meta = [];
     if (event.date_text) meta.push(`<span class="event-chip">📅 ${esc(event.date_text)}</span>`);
     if (event.location) meta.push(`<span class="event-chip">📍 ${esc(event.location)}</span>`);
+    if (event.fleet) meta.push(`<span class="event-chip">🚆 ${esc(event.fleet)}</span>`);
+    const score = Number(event.interest_score);
+    if (Number.isFinite(score) && score > 0) {
+      const label = event.interest_label ? ` · ${esc(event.interest_label)}` : '';
+      meta.push(`<span class="event-chip event-rating">★ ${esc(score)}/10${label}</span>`);
+    }
     if (event.source) meta.push(`<span class="event-chip">🔗 ${esc(event.source)}</span>`);
     $('eventMeta').innerHTML = meta.join('');
 
@@ -210,6 +275,34 @@
       more.hidden = false;
     } else {
       more.hidden = true;
+    }
+
+    const track = $('eventTrack');
+    const info = $('eventInfo');
+    const matches = eventVehicleMatches(event);
+    if (matches.length) {
+      track.hidden = false;
+      track.textContent = matches.length === 1
+        ? 'Track vehicle'
+        : `Track vehicle (${matches.length})`;
+      info.hidden = true;
+      track.onclick = () => {
+        const vehicleId = matches[0].id;
+        closeEvent();
+        if (typeof window.orailsTrackVehicle === 'function') {
+          window.orailsTrackVehicle(vehicleId);
+        }
+      };
+    } else if (event.fleet || event.vehicle_ref) {
+      track.hidden = true;
+      info.hidden = false;
+      info.onclick = () => {
+        closeEvent();
+        showFleetInfo(event);
+      };
+    } else {
+      track.hidden = true;
+      info.hidden = true;
     }
 
     modal.hidden = false;
@@ -243,6 +336,8 @@
   });
 
   $('eventClose').addEventListener('click', closeEvent);
+  if ($('fpClose')) $('fpClose').addEventListener('click', closeFleetInfo);
+  if ($('fpDone')) $('fpDone').addEventListener('click', closeFleetInfo);
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !modal.hidden) closeEvent();

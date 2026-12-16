@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>OpenRailsNSW — Events & Runs</title>
+  <script>
+    (function () {
+      try {
+        localStorage.removeItem('orails.adminToken');
+        localStorage.removeItem('orails.tfnswKey');
+        var saved = JSON.parse(localStorage.getItem('orails.settings') || '{}');
+        var theme = saved.theme || 'dark';
+        if (theme === 'system') {
+          theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        }
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.accent = saved.accent || 'lime';
+        document.documentElement.dataset.motion = saved.motion || 'normal';
+      } catch (err) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/pages.css">
+</head>
+<body class="page">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">OR</div>
+      <div><div class="brand-name">OpenRails<span>NSW</span></div><div class="brand-sub">SYDNEY RAIL NETWORK</div></div>
+    </div>
+    <nav class="site-nav" aria-label="Site pages">
+      <a href="/">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 20l-6-3V4l6 3 6-3 6 3v13l-6-3-6 3z"></path><path d="M9 7v13M15 4v13"></path></svg>
+        <span>Map</span>
+      </a>
+      <a href="/timetable">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+        <span>Timetable</span>
+      </a>
+      <a href="/events" class="active" aria-current="page">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4a1 1 0 0 0 1 1h3l5 4V5L8 9H5a1 1 0 0 0-1 1z"></path><path d="M17 8a5 5 0 0 1 0 8"></path></svg>
+        <span>Events</span>
+      </a>
+    </nav>
+    <div class="topbar-right">
+      <button id="adminButton" class="btn small" type="button" aria-haspopup="dialog">Admin</button>
+      <a class="settings-link" href="/settings" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10.6 3.09V3a2 2 0 1 1 4 0v.09A1.65 1.65 0 0 0 16.11 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.4 9v.09A1.65 1.65 0 0 0 21.91 10.6H22a2 2 0 1 1 0 4h-.09A1.65 1.65 0 0 0 19.4 15z"></path>
+        </svg>
+      </a>
+    </div>
+  </header>
+
+  <main class="page-main">
+    <section class="page-hero">
+      <div>
+        <div class="eyebrow">NEWS · SIGHTINGS · RUNS</div>
+        <h1>Events &amp; active runs</h1>
+        <p>Heritage events, rare sightings and run notices pulled from Discord and Telegram. Signed-in admins can change a run's date, edit details, end it or cancel it — every change keeps its reason.</p>
+      </div>
+      <div class="page-hero-stats">
+        <div class="hero-stat"><strong id="evStatEvents">—</strong><span>Published events</span></div>
+        <div class="hero-stat"><strong id="evStatRuns">—</strong><span>Active runs</span></div>
+        <div class="hero-stat"><strong id="evStatAdmin">—</strong><span>Manager</span></div>
+      </div>
+    </section>
+
+    <div class="events-toolbar">
+      <div class="seg" role="tablist" aria-label="Events views">
+        <button id="tabEvents" class="active" type="button" role="tab" aria-selected="true">All events</button>
+        <button id="tabRuns" type="button" role="tab" aria-selected="false">Active runs <span id="runsTabCount">0</span></button>
+        <button id="tabPast" type="button" role="tab" aria-selected="false">Past &amp; cancelled</button>
+      </div>
+      <span id="eventsUpdated" class="muted tiny"></span>
+    </div>
+
+    <section id="eventsPanel" aria-live="polite">
+      <div id="eventsGrid" class="events-grid"></div>
+    </section>
+
+    <section id="runsPanel" hidden aria-live="polite">
+      <div id="runsNotice" class="notice" style="margin-bottom:14px" hidden></div>
+      <div id="runsList" class="runs-list"></div>
+    </section>
+
+    <section id="pastPanel" hidden aria-live="polite">
+      <div id="pastList" class="runs-list"></div>
+    </section>
+  </main>
+
+  <!-- Admin sign-in -->
+  <dialog id="adminDialog" class="page-dialog small" aria-labelledby="adminTitle">
+    <div class="dialog-head">
+      <div>
+        <h2 id="adminTitle">Manager sign-in</h2>
+        <p>Enter the events admin token to manage runs from this browser.</p>
+      </div>
+      <button class="dialog-close" type="button" data-close-dialog="adminDialog" aria-label="Close">✕</button>
+    </div>
+    <form id="adminForm">
+      <div class="dialog-body">
+        <label class="field full"><span>Admin token</span><input id="adminToken" type="password" autocomplete="current-password" placeholder="Paste the events admin token"></label>
+        <div id="adminError" class="notice error" hidden style="margin-top:10px"></div>
+        <p class="tiny muted" style="margin:12px 0 0">The token is the same <code>EVENTS_ADMIN_TOKEN</code> used by the Discord and Telegram bots.</p>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn ghost" type="button" data-close-dialog="adminDialog">Cancel</button>
+        <button class="btn primary" id="adminSubmit" type="submit">Sign in</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Read-only event detail -->
+  <dialog id="eventDialog" class="page-dialog" aria-labelledby="evDialogTitle">
+    <div class="dialog-head">
+      <div>
+        <h2 id="evDialogTitle">Event</h2>
+        <p id="evDialogEyebrow"></p>
+      </div>
+      <button class="dialog-close" type="button" data-close-dialog="eventDialog" aria-label="Close">✕</button>
+    </div>
+    <div class="dialog-body">
+      <div id="evDetailMedia" class="ev-detail-media" hidden></div>
+      <div class="ev-detail">
+        <div id="evDialogMeta" class="ev-meta"></div>
+        <p id="evDialogSummary"></p>
+        <div id="evDialogFleet" class="ev-meta"></div>
+      </div>
+    </div>
+    <div class="dialog-foot">
+      <a id="evDialogLink" class="btn ghost" href="#" target="_blank" rel="noopener noreferrer" hidden>Open source ↗</a>
+      <span class="spacer"></span>
+      <button id="evDialogManage" class="btn primary" type="button" hidden>Manage run</button>
+      <button class="btn" type="button" data-close-dialog="eventDialog">Close</button>
+    </div>
+  </dialog>
+
+  <!-- Run manager -->
+  <dialog id="runDialog" class="page-dialog wide" aria-labelledby="runDialogTitle">
+    <div class="dialog-head">
+      <div>
+        <h2 id="runDialogTitle">Manage run</h2>
+        <p id="runDialogSub"></p>
+      </div>
+      <button class="dialog-close" type="button" data-close-dialog="runDialog" aria-label="Close">✕</button>
+    </div>
+    <form id="runForm">
+      <div class="dialog-body">
+        <div id="runLocked" class="notice" hidden style="margin-bottom:14px">Sign in as a manager to edit this run.</div>
+        <div class="form-grid">
+          <label class="field"><span>Date</span><input id="runDate" type="date"></label>
+          <label class="field"><span>Start time</span><input id="runStart" type="time"></label>
+          <label class="field"><span>Duration (minutes)</span><input id="runDuration" type="number" min="0" step="5" placeholder="e.g. 90"></label>
+          <label class="field"><span>End time</span><input id="runEndTime" type="time"></label>
+          <label class="field"><span>Rating</span><select id="runRating">
+            <option value="">Auto (fleet score)</option>
+            <option value="1">1 / 10</option><option value="2">2 / 10</option>
+            <option value="3">3 / 10</option><option value="4">4 / 10</option>
+            <option value="5">5 / 10</option><option value="6">6 / 10</option>
+            <option value="7">7 / 10</option><option value="8">8 / 10</option>
+            <option value="9">9 / 10</option><option value="10">10 / 10</option>
+          </select></label>
+          <label class="field"><span>State</span><select id="runState">
+            <option value="scheduled">Scheduled</option>
+            <option value="running">Running</option>
+            <option value="completed">Completed</option>
+            <option value="cancelled">Cancelled</option>
+          </select></label>
+          <label class="field full"><span>Title</span><input id="runTitle" type="text" maxlength="120"></label>
+          <label class="field full"><span>Info / summary</span><textarea id="runSummary" maxlength="600"></textarea></label>
+          <label class="field full"><span>Reason for this change (required)</span><input id="runReason" type="text" maxlength="600" placeholder="e.g. Moved after trackwork notice"></label>
+        </div>
+        <div id="runError" class="notice error" hidden style="margin-top:12px"></div>
+
+        <div id="runHistory" class="history" hidden>
+          <h4>Change history</h4>
+          <div id="runHistoryList" class="history-list"></div>
+        </div>
+      </div>
+      <div class="dialog-foot">
+        <button id="runDelete" class="btn danger" type="button" hidden>Delete</button>
+        <button id="runReactivate" class="btn ghost" type="button" hidden>Reactivate</button>
+        <button id="runEnd" class="btn ghost" type="button" hidden>End run</button>
+        <button id="runCancel" class="btn danger" type="button" hidden>Cancel run</button>
+        <span class="spacer"></span>
+        <button class="btn" type="button" data-close-dialog="runDialog">Close</button>
+        <button id="runSave" class="btn primary" type="submit">Save changes</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="pageToast" class="toast-page" role="status" aria-live="polite"></div>
+  <script src="/static/events-page.js"></script>
+</body>
+</html>

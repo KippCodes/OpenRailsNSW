@@ -1,6 +1,6 @@
 # 🚆 OpenRailsNSW
 
-[![Version](https://img.shields.io/badge/version-0.7.0--alpha-orange?style=flat-square)](https://github.com/tx-bers/OpenRailsNSW)
+[![Version](https://img.shields.io/badge/version-0.9.0--alpha-orange?style=flat-square)](https://github.com/tx-bers/OpenRailsNSW)
 [![Status](https://img.shields.io/badge/status-alpha-orange?style=flat-square)](#project-status)
 [![GitHub stars](https://img.shields.io/github/stars/tx-bers/OpenRailsNSW?style=flat-square&logo=github)](https://github.com/tx-bers/OpenRailsNSW/stargazers)
 [![Forks](https://img.shields.io/github/forks/tx-bers/OpenRailsNSW?style=flat-square&logo=github)](https://github.com/tx-bers/OpenRailsNSW/forks)
@@ -31,6 +31,11 @@ OpenRailsNSW is a web-based railway tracking platform that displays live Sydney 
 - Age-coloured last-report times with optional AI approximations
 - Heritage and rare-event ticker with AI-summarised popups and source links
 - Review-before-publish event submissions from Telegram `/heritage`
+- Discord `run-pull` bot that pulls forwarded posts and rates fleet interest
+- Full network timetable page with future runs, line/fleet filters and rare-service highlighting
+- Events page for heritage news, rare sightings and active runs, with a manager for dates, edits, cancels and endings
+- Discord and Telegram prompts for run date, start, duration, end and rating
+- Event cards with **Track vehicle** and **See info** sidebar actions
 - Dark/light themes, accent colours and banner preferences saved per device
 - Settings page with bring-your-own AI provider and UX theme choices
 - Public API for accessing vehicle data, events and site statistics
@@ -39,23 +44,26 @@ support? want to help? come to our discord: https://discord.gg/NsRDu8BF
 
 ## Project status
 
-**Alpha 0.7.0** — early but usable. The live map, station pages, alerts and
+**Alpha 0.9.0** — early but usable. The live map, station pages, alerts and
 rare-train spotting all work. Track a train to draw its scheduled route, see how
 fresh its last report is, and ask your own AI provider for an approximation when
 it goes quiet. Heritage and rare-event banners with AI summaries are included,
-with a settings page, bring-your-own AI keys and Telegram-only event moderation.
-Expect rough edges and breaking changes while the project is in alpha.
+with a settings page, bring-your-own AI keys and Telegram/Discord event
+moderation. Expect rough edges and breaking changes while the project is in
+alpha.
 
 ## Changelog
 
-Latest release: **0.7.0-alpha** (10 December 2026)
+Latest release: **0.9.0-alpha** (14 December 2026)
 
-- Heritage banner moves into the desktop sidebar; mobile keeps its top strip
-- Sidebar expands to half the screen or collapses to a narrow rail
-- Train menu with run number, type, destination, speed and a **more info** action
-- Tracked-train panel with scheduled route line, origin and destination
-- Last-tracked age colours and AI approximations after five quiet minutes
-- `/api/journey` for route geometry and `/api/ai/ask` for visitor-keyed AI replies
+- Discord `run-pull` bot pulls forwarded posts, embeds, images and pasted text
+- AI fleet classifier with fixed interest scores (C set 10/10, V set 8/10, 3801 6/10)
+- Banner tag shows the active event count, e.g. **5 EVENTS**
+- Event cards show the fleet and rating, with **Track vehicle** or **See info**
+- Timetable page, events page and active-run manager with a reason kept for every change
+- Discord and Telegram run-detail prompts, plus `!runs` and `/runs` management
+- `POST /api/events/ingest` for bot submissions, with duplicate protection
+- Fleet information panel in the sidebar when no matching train is live
 
 See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 
@@ -84,6 +92,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 - 🔶️Pull rare trains from various sources
 	- Rare trains will be pulled from various sources (discord, facebook, etc.)
 	- started: links can be submitted from Telegram and summarised by AI.
+	- started: the Discord run-pull bot reads forwarded posts and pasted text, then AI rates the fleet interest automatically.
 - ❎️Add selection for "favourite train sets" in a banner
 	- You can choose your favourite sets(example xpt) it will then show a push notification or similar to when it is running/runs past your book marked stations or spots
 - ❔️Add freight trains
@@ -176,18 +185,28 @@ or logs. Event summaries on the server still use the keys in `.env`.
 
 ## Heritage events
 
-Published events drive a scrolling banner at the top of the map. Clicking an event opens a
-summary popup over a blurred backdrop with a **More info** link to the original article.
+Published events drive a scrolling banner at the top of the map. The banner tag shows how
+many events are active, for example **5 EVENTS**. Clicking an event opens a summary popup
+over a blurred backdrop with the fleet, interest rating, a **More info** link to the original
+article, and either **Track vehicle** (when a matching train is live) or **See info** (which
+opens the fleet card in the sidebar).
 
-Event moderation is **Telegram-only**; no admin controls or tokens are exposed on the website.
-The admin API also refuses requests that arrive through the public Funnel, so it can only be
-used from the server itself. The existing bot has a `/heritage` command (or the Heritage event
-menu button). Send a link, review the AI draft, then tap Publish or Discard. The bot is a
-separate service from the web app and can be run on its own.
+Event moderation is **Telegram and Discord**; no admin controls or tokens are exposed on the
+website. The admin API also refuses requests that arrive through the public Funnel, so it can
+only be used from the server itself. The Telegram bot has a `/heritage` command (or the
+Heritage event menu button): send a link, review the AI draft, then tap Publish or Discard.
+
+The Discord bot watches `run-pull` and publishes automatically. It reads forwarded posts
+(`message_snapshots`), embeds, image attachments and pasted text, then calls
+`POST /api/events/ingest`. The server writes a title, banner and summary with AI and attaches
+a fixed fleet rating, so a C set is always 10/10, a V set 8/10 and 3801 6/10. Duplicate
+Discord messages and repeated text are skipped. The bot lives in `discord_bot/` and runs as
+`openrailsdiscord.service`.
 
 Event summaries use a local Ollama model first, then Gemini, Groq or OpenRouter when keys
 are configured. Drafts are stored in `data/events.db`; nothing appears on the map until it
-is published.
+is published. Discord pulls are published immediately and can be archived with the admin
+API.
 
 Server settings for this feature:
 
@@ -199,6 +218,8 @@ Server settings for this feature:
 | `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | Optional cloud fallbacks |
 
 The Telegram bot also needs `OPENRAILS_URL` and `OPENRAILS_ADMIN_TOKEN` in its own `.env`.
+The Discord bot needs the same two values plus `DISCORD_BOT_TOKEN` and the target channel;
+see `discord_bot/README.md`.
 
 
 ## Contributing

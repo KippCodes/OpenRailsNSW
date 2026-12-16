@@ -16,7 +16,8 @@
     network: 'Network overview',
     filters: 'Train filters',
     trains: 'Trains on map',
-    train: 'Train details'
+    train: 'Train details',
+    fleet: 'Fleet information'
   };
 
   let lastTrigger = null;
@@ -128,6 +129,16 @@
 
   window.addEventListener('orails:track-stop', () => {
     if (isMobile() && body.dataset.sheet === 'train') closeSheet(false);
+  });
+
+  window.addEventListener('orails:fleet-open', () => {
+    if (!isMobile()) return;
+    if (body.classList.contains('sheet-open') && body.dataset.sheet === 'fleet') return;
+    openSheet('fleet', null);
+  });
+
+  window.addEventListener('orails:fleet-close', () => {
+    if (isMobile() && body.dataset.sheet === 'fleet') closeSheet(false);
   });
 
   // A station search from the map should not sit behind the panel overlay.
