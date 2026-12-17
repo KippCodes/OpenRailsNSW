@@ -1,6 +1,6 @@
 # 🚆 OpenRailsNSW
 
-[![Version](https://img.shields.io/badge/version-0.9.1--alpha-orange?style=flat-square)](https://github.com/tx-bers/OpenRailsNSW)
+[![Version](https://img.shields.io/badge/version-0.9.2--alpha-orange?style=flat-square)](https://github.com/tx-bers/OpenRailsNSW)
 [![Status](https://img.shields.io/badge/status-alpha-orange?style=flat-square)](#project-status)
 [![GitHub stars](https://img.shields.io/github/stars/tx-bers/OpenRailsNSW?style=flat-square&logo=github)](https://github.com/tx-bers/OpenRailsNSW/stargazers)
 [![Forks](https://img.shields.io/github/forks/tx-bers/OpenRailsNSW?style=flat-square&logo=github)](https://github.com/tx-bers/OpenRailsNSW/forks)
@@ -32,7 +32,7 @@ OpenRailsNSW is a web-based railway tracking platform that displays live Sydney 
 - Heritage and rare-event ticker with AI-summarised popups and source links
 - Review-before-publish event submissions from Telegram `/heritage`
 - Discord `run-pull` bot that pulls forwarded posts and rates fleet interest
-- Full network timetable page with future runs, line/fleet filters and rare-service highlighting
+- TripLists-style network timetable with future dates, station/platform autocomplete, run-number, set-type, carriage and line filters, plus a full calling-pattern dialog with platforms, dwell and pass-through flags
 - Events page for heritage news, rare sightings and active runs, with a manager for dates, edits, cancels and endings
 - Discord and Telegram prompts for run date, start, duration, end and rating
 - Event cards with **Track vehicle** and **See info** sidebar actions
@@ -44,7 +44,7 @@ support? want to help? come to our discord: https://discord.gg/NsRDu8BF
 
 ## Project status
 
-**Alpha 0.9.1** — early but usable. The live map, station pages, alerts and
+**Alpha 0.9.2** — early but usable. The live map, station pages, alerts and
 rare-train spotting all work. Track a train to draw its scheduled route, see how
 fresh its last report is, and ask your own AI provider for an approximation when
 it goes quiet. Heritage and rare-event banners with AI summaries are included,
@@ -54,8 +54,12 @@ alpha.
 
 ## Changelog
 
-Latest release: **0.9.1-alpha** (17 December 2026)
+Latest release: **0.9.2-alpha** (17 December 2026)
 
+- TripLists-style timetable rebuild: station/platform autocomplete, passing vs stopping trains, run-number search, grouped set types, carriage counts, line groups and quick dates
+- Trip cards with line badge, run number and headsign, departure/arrival times, fleet label, carriage count and hour/day separators
+- Full trip schedule dialog with platforms, arrival/departure times, dwell, pick-up/drop-off limits, pass-through points and stops-only toggle
+- `GET /api/timetable/trip/<trip_id>` calling-pattern endpoint and new timetable filters (`run`, `station`/`stopping`, `cars`, `line`, `set`)
 - Glowing maintenance-centre polygons on the map, with a toggle and details popup
 - Level-crossing layer from OpenStreetMap and Transport for NSW, including road, pedestrian and rail-yard crossings
 - Layers control in the map toolbar and matching legend entries

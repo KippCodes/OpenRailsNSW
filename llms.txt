@@ -4,7 +4,7 @@
 
 ## About
 
-OpenRailsNSW displays live train positions across the Sydney rail network using Transport for NSW GTFS Realtime data. Current version: **0.9.1-alpha**.
+OpenRailsNSW displays live train positions across the Sydney rail network using Transport for NSW GTFS Realtime data. Current version: **0.9.2-alpha**.
 
 Live website: https://krsrv.tail416182.ts.net/
 
@@ -36,7 +36,8 @@ Live website: https://krsrv.tail416182.ts.net/
 - `/api/stats/badge` — shields.io badge data for the visitor counter.
 - `/api/infrastructure` — maintenance-centre polygons and level crossings for the map.
 - `/api/events` – published heritage and rare events for the scrolling banner.
-- `/api/timetable` – every scheduled run for a date, including future runs.
+- `/api/timetable` – scheduled runs for a date with TripLists-style filters (station and stopping-only, run number, set type, carriages, line group, keywords, time window, rare/special, pagination).
+- `/api/timetable/trip/<trip_id>` – full calling pattern for one trip with platforms, arrival/departure times, dwell and pick-up/drop-off/pass flags.
 - `/api/runs` – active runs and their management history.
 - `/api/runs/<id>` – one run with its change history.
 - `/api/admin/login`, `/api/admin/logout`, `/api/admin/session` – website manager session.
@@ -46,8 +47,9 @@ Live website: https://krsrv.tail416182.ts.net/
 - `/api/ai/test` — test a visitor-supplied AI provider key and model.
 - `/api/info` — project information.
 
-The site has three pages: the live map at `/`, the full network timetable at `/timetable`, and
-heritage events plus active runs at `/events`. The map includes glowing maintenance-centre
+The site has three pages: the live map at `/`, the TripLists-style network timetable at
+`/timetable` (station autocomplete, run/set/carriage/line filters, result cards and a full
+calling-pattern dialog), and heritage events plus active runs at `/events`. The map includes glowing maintenance-centre
 polygons and road/pedestrian level crossings from OpenStreetMap and Transport for NSW, with a
 Layers control to toggle each. A settings page at `/settings` holds themes,
 accent colours, UX theme choices, banner preferences, a bring-your-own AI provider key and a

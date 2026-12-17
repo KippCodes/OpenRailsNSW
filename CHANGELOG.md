@@ -3,6 +3,33 @@
 All notable changes to **OpenRailsNSW** are recorded here. The project is in alpha, so
 versions use the `0.x.y-alpha` format and may include breaking changes.
 
+## [0.9.2-alpha] – 17 December 2026
+
+### Added
+
+- **TripLists-style timetable** at `/timetable`: sticky filter sidebar, station autocomplete over
+  all 365 stations with popular suggestions and line badges, and “All passing trains” versus
+  “Stopping trains only” modes.
+- Search by run number, grouped set type, carriage count, line group, stations, keywords, time
+  window, rare/special runs and upcoming-only for today, with active-filter chips, quick dates,
+  day/hour separators and incremental “Load more runs” pagination.
+- Trip cards with line colour stripe and badge, run number and headsign (for example
+  `150B — Berowra via Gordon`), departure and arrival times, origin and destination, duration,
+  fleet label and carriage count.
+- **Trip schedule dialog** showing the full calling pattern for a run: platform labels, arrival
+  and departure times, dwell times, pick-up-only, drop-off-only, does-not-stop pass-through
+  points, selected-station highlighting, a stops-only toggle and print/save support.
+- `GET /api/timetable/trip/<trip_id>?date=YYYY-MM-DD` returns the trip summary plus every
+  calling point, stop counts and pass-through counts.
+- `GET /api/timetable` additions: `run`, `station` with `stopping=1`, `cars`, `line` group,
+  `set` as an alias for `fleet`, `run_number` on items, and day-wide `line_groups` and
+  `carriages` options for menus.
+
+### Changed
+
+- Trip schedules now retain GTFS pick-up and set-down restrictions for every stop so the API
+  can distinguish calling stops from pass-through points.
+
 ## [0.9.1-alpha] – 17 December 2026
 
 ### Added

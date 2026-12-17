@@ -55,7 +55,7 @@ ALERT_REFRESH_SECONDS = max(30, int(os.getenv("ALERT_REFRESH_SECONDS", "60")))
 STATIC_RETRY_SECONDS = 300
 UPCOMING_ALERT_WINDOW = 72 * 3600
 
-APP_VERSION = "0.9.1-alpha"
+APP_VERSION = "0.9.2-alpha"
 BASE_DIR = Path(__file__).resolve().parent
 ANALYTICS_DB = Path(os.getenv("ANALYTICS_DB", BASE_DIR / "data" / "analytics.db"))
 INFRASTRUCTURE_FILE = BASE_DIR / "static" / "infrastructure.json"
@@ -103,6 +103,51 @@ SPECIAL_HEADSIGNS = {"empty train", "special", "charter", "out of service"}
 PASSING_WINDOW_SECONDS = 12 * 3600
 PASSING_LIMIT = 12
 
+# Timetable line groups, mirroring the TripLists line menu. TfNSW route ids are
+# split into several variants per line (for example NSN_* and WST_* are both
+# T1), so the timetable groups them into one friendly entry per line.
+LINE_GROUP_ORDER = [
+    "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9",
+    "CCN", "BMT", "SCO", "SHL", "HUN", "REG", "NONREV",
+]
+LINE_GROUP_NAMES = {
+    "T1": "T1 North Shore & Western",
+    "T2": "T2 Leppington & Inner West",
+    "T3": "T3 Liverpool & Inner West",
+    "T4": "T4 Eastern Suburbs & Illawarra",
+    "T5": "T5 Cumberland",
+    "T6": "T6 Lidcombe & Bankstown",
+    "T7": "T7 Olympic Park",
+    "T8": "T8 Airport & South",
+    "T9": "T9 Northern",
+    "CCN": "Central Coast & Newcastle Line",
+    "BMT": "Blue Mountains Line",
+    "SCO": "South Coast Line",
+    "SHL": "Southern Highlands Line",
+    "HUN": "Hunter Line",
+    "REG": "NSW TrainLink Regional",
+    "NONREV": "Non Revenue",
+}
+ROUTE_PREFIX_TO_LINE_GROUP = (
+    ("NSN_", "T1"),
+    ("WST_", "T1"),
+    ("IWL_", "T2"),
+    ("T3_", "T3"),
+    ("ESI_", "T4"),
+    ("CMB_", "T5"),
+    ("T6_", "T6"),
+    ("OLY_", "T7"),
+    ("APS_", "T8"),
+    ("NTH_", "T9"),
+    ("CCN_", "CCN"),
+    ("BMT_", "BMT"),
+    ("SCO_", "SCO"),
+    ("SHL_", "SHL"),
+    ("HUN_", "HUN"),
+    ("CTY_", "REG"),
+    ("RTTA_", "NONREV"),
+)
+
 route_lookup = {}
 trip_lookup = {}
 stop_lookup = {}
@@ -110,7 +155,7 @@ station_lookup = {}      # station id -> station info (name, platforms, ...)
 stop_to_station = {}     # any stop/platform id -> station id
 platform_labels = {}     # platform stop id -> "1", "2", ...
 station_routes = {}      # station id -> set of route ids that stop there
-trip_schedules = {}      # trip id -> (stop ids, arrival secs, departure secs)
+trip_schedules = {}      # trip id -> (stop ids, arrival secs, departure secs, stop flags)
 vehicle_categories = {}  # vehicle category id -> official name
 trip_passes = {}         # trip id -> [(station id, stop id, arrival, departure)]
 agency_lookup = {}       # agency id -> operator name
@@ -177,6 +222,48 @@ def _run_number(trip_id):
     # Revenue run numbers are short alphanumeric codes such as 612V, 285B,
     # P462, SN33 or 22-B. Placeholders like 1--A are not useful on the map.
     return value if re.fullmatch(r"[A-Za-z0-9]{1,5}(?:-[A-Za-z0-9])?", value) else None
+
+
+def _line_group(route_id, route_name=None):
+    """Collapse a GTFS route variant into a TripLists-style line group."""
+    upper = str(route_id or "").upper()
+    for prefix, group in ROUTE_PREFIX_TO_LINE_GROUP:
+        if upper.startswith(prefix):
+            return group
+    name = str(route_name or "").strip().upper()
+    if name in LINE_GROUP_NAMES:
+        return name
+    return name or (upper.split("_", 1)[0] if upper else "OTHER")
+
+
+def _line_group_name(group, fallback=None):
+    return LINE_GROUP_NAMES.get(group) or fallback or group
+
+
+def _schedule_parts(entry):
+    """Unpack a trip schedule entry, tolerating older three-item tuples."""
+    if not entry:
+        return (), (), (), b""
+    stop_ids = entry[0]
+    arrivals = entry[1] if len(entry) > 1 else ()
+    departures = entry[2] if len(entry) > 2 else ()
+    flags = entry[3] if len(entry) > 3 else b""
+    return stop_ids, arrivals, departures, flags
+
+
+def _schedule_serves_station(schedule, station_id, stopping_only):
+    """Whether a trip passes through (or, when asked, stops at) a station."""
+    stop_ids, _arrivals, _departures, flags = _schedule_parts(schedule)
+    for index, stop_id in enumerate(stop_ids):
+        if stop_to_station.get(stop_id) != station_id:
+            continue
+        if not stopping_only:
+            return True
+        flag = flags[index] if index < len(flags) else 0
+        # Bit 1 = no pick-up, bit 2 = no set-down. Both set means it passes.
+        if flag != 3:
+            return True
+    return False
 
 
 def _wheelchair(value):
@@ -271,14 +358,16 @@ def index_station_routes(archive, trips, mapping):
     Returns ``(station_routes, trip_schedules, trip_passes)`` where
 
     * ``station_routes``  - station id -> set of route ids that call there
-    * ``trip_schedules``  - trip id -> (stop ids, arrival secs, departure secs)
+    * ``trip_schedules``  - trip id -> (stop ids, arrival secs, departure secs,
+                            stop flags). Stop flags use bit 1 for "no pick-up"
+                            and bit 2 for "no set-down".
     * ``trip_passes``     - trip id -> [(station id, stop id, arrival, departure)]
                             for notable trains that only pass through a station.
                             Keyed by trip so the live refresh only has to look at
                             trips that are actually running right now.
 
     The file is huge, so it is read row by row. Each trip's timetable is kept
-    as three parallel sequences so the memory footprint stays small.
+    as parallel sequences so the memory footprint stays small.
     """
     member = next(
         (name for name in archive.namelist()
@@ -332,21 +421,23 @@ def index_station_routes(archive, trips, mapping):
             if arrival is None and departure is None:
                 continue
 
+            pickup_value = (pickup or "0").strip()
+            dropoff_value = (dropoff or "0").strip()
+            pickup_none = pickup_value not in ("", "0", "2", "3")
+            dropoff_none = dropoff_value not in ("", "0", "2", "3")
+            stop_flag = (1 if pickup_none else 0) | (2 if dropoff_none else 0)
+
             entry = schedules.get(trip_id)
             if entry is None:
-                entry = ([], array("i"), array("i"))
+                entry = ([], array("i"), array("i"), bytearray())
                 schedules[trip_id] = entry
             entry[0].append(stop_id)
             entry[1].append(arrival if arrival is not None else -1)
             entry[2].append(departure if departure is not None else -1)
+            entry[3].append(stop_flag)
 
             # A train "passes" when it may neither pick up nor set down here.
-            if (
-                station_id
-                and trip_id in notable_trips
-                and (pickup or "0").strip() == "1"
-                and (dropoff or "0").strip() == "1"
-            ):
+            if station_id and trip_id in notable_trips and stop_flag == 3:
                 passes[trip_id].append((
                     station_id,
                     stop_id,
@@ -357,8 +448,8 @@ def index_station_routes(archive, trips, mapping):
     return (
         dict(result),
         {
-            trip_id: (tuple(stop_ids), arrivals, departures)
-            for trip_id, (stop_ids, arrivals, departures) in schedules.items()
+            trip_id: (tuple(stop_ids), arrivals, departures, flags)
+            for trip_id, (stop_ids, arrivals, departures, flags) in schedules.items()
         },
         dict(passes),
     )
@@ -507,7 +598,7 @@ def _scheduled_seconds(trip_id, stop_id):
     if not entry:
         return None, None
 
-    stop_ids, arrivals, departures = entry
+    stop_ids, arrivals, departures, _flags = _schedule_parts(entry)
     try:
         index = stop_ids.index(stop_id)
     except ValueError:
@@ -596,6 +687,83 @@ def _service_active_on(service_id, day):
     return (entry.get(_WEEKDAY_FIELDS[day.weekday()]) or "0").strip() == "1"
 
 
+def _run_summary(trip_id, service_id, schedule, midnight):
+    """Build one compact timetable row for a scheduled trip."""
+    stop_ids, arrivals, departures, _flags = _schedule_parts(schedule)
+    if not stop_ids:
+        return None
+
+    first_index = None
+    for index in range(len(stop_ids)):
+        departure = departures[index] if index < len(departures) else -1
+        arrival = arrivals[index] if index < len(arrivals) else -1
+        if departure >= 0 or arrival >= 0:
+            first_index = index
+            break
+    if first_index is None:
+        return None
+    start_seconds = (
+        departures[first_index]
+        if first_index < len(departures) and departures[first_index] >= 0
+        else arrivals[first_index]
+    )
+
+    last_index = None
+    for index in range(len(stop_ids) - 1, -1, -1):
+        arrival = arrivals[index] if index < len(arrivals) else -1
+        departure = departures[index] if index < len(departures) else -1
+        if arrival >= 0 or departure >= 0:
+            last_index = index
+            break
+    if last_index is None:
+        return None
+    end_seconds = (
+        arrivals[last_index]
+        if last_index < len(arrivals) and arrivals[last_index] >= 0
+        else departures[last_index]
+    )
+
+    trip_info = trip_lookup.get(trip_id, {})
+    route_id = trip_info.get("route_id") or ""
+    route_info = route_lookup.get(route_id, {})
+    category = (trip_info.get("vehicle_category_id") or "").strip()
+    details = get_train_details(category)
+    service_type = _service_type(trip_info)
+    route_name = (
+        route_info.get("route_short_name")
+        or service_type
+        or route_info.get("route_long_name")
+        or route_id
+    )
+
+    return {
+        "trip_id": trip_id,
+        "run_number": _run_number(trip_id),
+        "service_id": service_id,
+        "route_id": route_id,
+        "route_name": route_name,
+        "route_long_name": route_info.get("route_long_name"),
+        "route_color": _hex_colour(route_info.get("route_color")),
+        "line_group": _line_group(route_id, route_name),
+        "origin": _trip_stop_name(stop_ids[first_index]) or "Unknown",
+        "destination": (
+            _trip_stop_name(stop_ids[last_index])
+            or (trip_info.get("trip_headsign") or "").strip()
+            or "Unknown"
+        ),
+        "headsign": (trip_info.get("trip_headsign") or "").strip() or None,
+        "departure": midnight + start_seconds,
+        "arrival": midnight + end_seconds,
+        "duration_minutes": max(0, int(round((end_seconds - start_seconds) / 60))),
+        "fleet_code": category[:1].upper() if category else None,
+        "fleet": _category_name(category) or details["set_name"],
+        "set_name": details["set_name"],
+        "carriages": details["carriages"],
+        "service_type": service_type,
+        "notable": _is_notable_trip(trip_info),
+    }
+
+
 def _timetable_for_date(day):
     """Every scheduled trip that runs on a local date, sorted by departure.
 
@@ -619,73 +787,11 @@ def _timetable_for_date(day):
             continue
         for trip_id in trip_ids:
             schedule = trip_schedules.get(trip_id)
-            if not schedule or not schedule[0]:
+            if not schedule:
                 continue
-            stop_ids, arrivals, departures = schedule
-
-            first_index = None
-            for index in range(len(stop_ids)):
-                if departures[index] >= 0 or arrivals[index] >= 0:
-                    first_index = index
-                    break
-            if first_index is None:
-                continue
-            start_seconds = (
-                departures[first_index]
-                if departures[first_index] >= 0
-                else arrivals[first_index]
-            )
-
-            last_index = None
-            for index in range(len(stop_ids) - 1, -1, -1):
-                if arrivals[index] >= 0 or departures[index] >= 0:
-                    last_index = index
-                    break
-            if last_index is None:
-                continue
-            end_seconds = (
-                arrivals[last_index]
-                if arrivals[last_index] >= 0
-                else departures[last_index]
-            )
-
-            trip_info = trip_lookup.get(trip_id, {})
-            route_id = trip_info.get("route_id") or ""
-            route_info = route_lookup.get(route_id, {})
-            category = (trip_info.get("vehicle_category_id") or "").strip()
-            details = get_train_details(category)
-            service_type = _service_type(trip_info)
-            route_name = (
-                route_info.get("route_short_name")
-                or service_type
-                or route_info.get("route_long_name")
-                or route_id
-            )
-
-            runs.append({
-                "trip_id": trip_id,
-                "service_id": service_id,
-                "route_id": route_id,
-                "route_name": route_name,
-                "route_long_name": route_info.get("route_long_name"),
-                "route_color": _hex_colour(route_info.get("route_color")),
-                "origin": _trip_stop_name(stop_ids[first_index]) or "Unknown",
-                "destination": (
-                    _trip_stop_name(stop_ids[last_index])
-                    or (trip_info.get("trip_headsign") or "").strip()
-                    or "Unknown"
-                ),
-                "headsign": (trip_info.get("trip_headsign") or "").strip() or None,
-                "departure": midnight + start_seconds,
-                "arrival": midnight + end_seconds,
-                "duration_minutes": max(0, int(round((end_seconds - start_seconds) / 60))),
-                "fleet_code": category[:1].upper() if category else None,
-                "fleet": _category_name(category) or details["set_name"],
-                "set_name": details["set_name"],
-                "carriages": details["carriages"],
-                "service_type": service_type,
-                "notable": _is_notable_trip(trip_info),
-            })
+            run = _run_summary(trip_id, service_id, schedule, midnight)
+            if run is not None:
+                runs.append(run)
 
     runs.sort(key=lambda run: (run["departure"], run["trip_id"]))
     _timetable_cache[cache_key] = runs
@@ -1136,7 +1242,7 @@ def _trip_calling_points(trip_id, now, offset):
     if not schedule:
         return []
 
-    stop_ids, arrivals, departures = schedule
+    stop_ids, arrivals, departures, _flags = _schedule_parts(schedule)
     points = []
     for index, stop_id in enumerate(stop_ids):
         station_id = stop_to_station.get(stop_id)
@@ -3739,7 +3845,7 @@ def admin_session():
 
 @app.get("/api/timetable")
 def timetable():
-    """Scheduled trips for a local date, with line/fleet/search filters."""
+    """Scheduled trips for a local date, with TripLists-style filters."""
     ensure_static_loaded_async()
     day = _parse_date_value(request.args.get("date")) or _local_today()
 
@@ -3753,8 +3859,14 @@ def timetable():
     runs = _timetable_for_date(day)
     now = int(time.time())
     q = _clean(request.args.get("q"), 80).lower()
-    fleet = _clean(request.args.get("fleet"), 8).upper()
+    run_query = _clean(request.args.get("run"), 16).lower()
+    fleet = _clean(request.args.get("fleet") or request.args.get("set"), 8).upper()
     route_id = _clean(request.args.get("route"), 100)
+    line_group = _clean(request.args.get("line"), 24).upper()
+    station_id = _clean(request.args.get("station"), 40)
+    stopping_only = str(request.args.get("stopping") or "").lower() in ("1", "true", "yes")
+    raw_cars = _clean(request.args.get("cars"), 4)
+    cars = int(raw_cars) if raw_cars.isdigit() else None
     notable_only = str(request.args.get("notable") or "").lower() in ("1", "true", "yes")
 
     from_value = _parse_time_value(request.args.get("from"))
@@ -3783,12 +3895,30 @@ def timetable():
             continue
         if route_id and run.get("route_id") != route_id:
             continue
+        if line_group and _line_group(
+            run.get("route_id"), run.get("route_name")
+        ).upper() != line_group:
+            continue
+        if cars is not None and run.get("carriages") != cars:
+            continue
+        if run_query:
+            run_number = str(run.get("run_number") or "").lower()
+            if not run_number.startswith(run_query):
+                continue
+        if station_id:
+            schedule = trip_schedules.get(run["trip_id"])
+            if not schedule or not _schedule_serves_station(
+                schedule, station_id, stopping_only
+            ):
+                continue
         if notable_only and not run.get("notable"):
             continue
         if q:
             haystack = " ".join(str(run.get(key) or "") for key in (
-                "trip_id", "route_name", "route_long_name", "origin",
-                "destination", "fleet", "set_name", "service_type",
+                "trip_id", "run_number", "route_id", "route_name",
+                "route_long_name", "origin", "destination", "headsign",
+                "fleet", "set_name", "fleet_code", "carriages",
+                "service_type",
             )).lower()
             if q not in haystack:
                 continue
@@ -3817,6 +3947,33 @@ def timetable():
         })
     line_options.sort(key=lambda item: str(item["name"]).lower())
 
+    group_map = {}
+    for run in runs:
+        group_id = _line_group(run.get("route_id"), run.get("route_name"))
+        entry = group_map.get(group_id)
+        if entry is None:
+            entry = {
+                "id": group_id,
+                "name": _line_group_name(group_id, run.get("route_name")),
+                "color": run.get("route_color"),
+                "count": 0,
+            }
+            group_map[group_id] = entry
+        entry["count"] += 1
+    group_order = {key: index for index, key in enumerate(LINE_GROUP_ORDER)}
+    line_group_options = sorted(
+        group_map.values(),
+        key=lambda item: (
+            group_order.get(item["id"], 999),
+            str(item["name"]).lower(),
+        ),
+    )
+
+    fleet_counts = {}
+    for run in runs:
+        code = run.get("fleet_code") or ""
+        if code:
+            fleet_counts[code] = fleet_counts.get(code, 0) + 1
     fleet_options = []
     seen_fleets = set()
     for run in runs:
@@ -3824,8 +3981,17 @@ def timetable():
         if not code or code in seen_fleets:
             continue
         seen_fleets.add(code)
-        fleet_options.append({"code": code, "name": run.get("fleet") or code})
+        fleet_options.append({
+            "code": code,
+            "name": run.get("fleet") or code,
+            "count": fleet_counts.get(code, 0),
+        })
     fleet_options.sort(key=lambda item: item["name"].lower())
+
+    carriage_options = sorted({
+        int(run["carriages"]) for run in runs
+        if isinstance(run.get("carriages"), int) and run["carriages"] > 0
+    })
 
     response = jsonify({
         "status": "ok",
@@ -3838,7 +4004,94 @@ def timetable():
         "limit": limit,
         "items": filtered[offset:offset + limit],
         "lines": line_options,
+        "line_groups": line_group_options,
         "fleets": fleet_options,
+        "carriages": carriage_options,
+    })
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/api/timetable/trip/<path:trip_id>")
+def timetable_trip(trip_id):
+    """Full calling pattern for one scheduled trip, with platform and dwell."""
+    ensure_static_loaded_async()
+    day = _parse_date_value(request.args.get("date")) or _local_today()
+    if not trip_lookup or not trip_schedules or (not calendar_lookup and not calendar_exceptions):
+        return jsonify({
+            "status": "loading",
+            "message": static_error or "Timetable data is still loading.",
+        }), 503
+
+    schedule = trip_schedules.get(trip_id)
+    if not trip_lookup.get(trip_id) or not schedule:
+        return jsonify({
+            "status": "not_found",
+            "message": "Unknown trip.",
+        }), 404
+
+    midnight = int(
+        datetime.combine(day, datetime.min.time(), tzinfo=LOCAL_TIMEZONE).timestamp()
+    )
+    service_id = (trip_lookup.get(trip_id) or {}).get("service_id") or ""
+    run = _run_summary(trip_id, service_id, schedule, midnight)
+    if run is None:
+        return jsonify({
+            "status": "not_found",
+            "message": "This trip has no scheduled times.",
+        }), 404
+
+    stop_ids, arrivals, departures, flags = _schedule_parts(schedule)
+    calling_points = []
+    stop_count = 0
+    passing_count = 0
+    for index, stop_id in enumerate(stop_ids):
+        station_id = stop_to_station.get(stop_id)
+        station = station_lookup.get(station_id) if station_id else None
+        stop_info = stop_lookup.get(stop_id) or {}
+        name = get_clean_stop_name(stop_id, stop_info)
+        if station:
+            name = station["name"]
+        arrival = arrivals[index] if index < len(arrivals) else -1
+        departure = departures[index] if index < len(departures) else -1
+        flag = flags[index] if index < len(flags) else 0
+        if flag == 3:
+            stop_type = "pass"
+            passing_count += 1
+        elif flag == 2:
+            stop_type = "pickup"
+            stop_count += 1
+        elif flag == 1:
+            stop_type = "dropoff"
+            stop_count += 1
+        else:
+            stop_type = "stop"
+            stop_count += 1
+        dwell_seconds = (
+            max(0, departure - arrival)
+            if arrival >= 0 and departure >= 0
+            else 0
+        )
+        calling_points.append({
+            "sequence": index + 1,
+            "station_id": station_id,
+            "name": _station_display_name(name) or name or stop_id,
+            "platform": platform_labels.get(stop_id),
+            "arrival": midnight + arrival if arrival >= 0 else None,
+            "departure": midnight + departure if departure >= 0 else None,
+            "dwell_seconds": dwell_seconds,
+            "stop_type": stop_type,
+            "is_stop": stop_type != "pass",
+        })
+
+    response = jsonify({
+        "status": "ok",
+        "date": day.isoformat(),
+        "server_time": int(time.time()),
+        "trip": run,
+        "calling_points": calling_points,
+        "stop_count": stop_count,
+        "passing_count": passing_count,
     })
     response.headers["Cache-Control"] = "no-store"
     return response

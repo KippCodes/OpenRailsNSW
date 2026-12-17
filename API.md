@@ -332,9 +332,13 @@ Every scheduled trip for a Sydney date, including future runs. Returns `503` wit
 | Query | Description |
 |---|---|
 | `date` | Local date (`YYYY-MM-DD`, `today`, `tomorrow`, `Saturday`, …). Defaults to today. |
-| `q` | Search across trip id, line, origin, destination and fleet. |
-| `fleet` | Fleet family code, e.g. `V` or `C`. |
-| `route` | Route id, e.g. `T1`. |
+| `q` | Search across trip id, run number, line, origin, destination, headsign, fleet, set name and service type. |
+| `fleet` / `set` | Fleet family code, e.g. `V`, `C` or `A`. `set` is an alias for `fleet`. |
+| `run` | Run-number prefix, e.g. `150B` or `N61`. |
+| `station` | Station id; keeps trips that pass through the station. Add `stopping=1` to keep only trips that pick up or set down there. |
+| `cars` | Exact carriage count, e.g. `8`. |
+| `line` | Line group key: `T1`–`T9`, `CCN`, `BMT`, `SCO`, `SHL`, `HUN`, `REG` (NSW TrainLink Regional) or `NONREV` (Non Revenue). |
+| `route` | Exact route id, e.g. `T1`. |
 | `from`, `to` | Local time window (`HH:MM` or `3:45pm`). |
 | `now` | `1` to hide runs already departed today. |
 | `notable` | `1` to show only rare, special, regional or non-revenue runs. |
@@ -352,12 +356,17 @@ Every scheduled trip for a Sydney date, including future runs. Returns `503` wit
   "limit": 250,
   "items": [
     {
-      "trip_id": "1234",
+      "trip_id": "150B.666.109.48.A.8.93828774",
+      "run_number": "150B",
       "service_id": "T1_Weekday",
-      "route_id": "T1",
+      "route_id": "NSN_1a",
       "route_name": "T1",
-      "origin": "Central",
-      "destination": "Hornsby",
+      "route_long_name": "North Shore & Western Line",
+      "route_color": "#F99D1C",
+      "line_group": "T1",
+      "origin": "Emu Plains",
+      "destination": "Central",
+      "headsign": "Berowra via Gordon",
       "departure": 1796542200,
       "arrival": 1796546400,
       "duration_minutes": 70,
@@ -370,12 +379,49 @@ Every scheduled trip for a Sydney date, including future runs. Returns `503` wit
     }
   ],
   "lines": [{"route_id": "T1", "name": "T1", "color": "#F99D1C"}],
-  "fleets": [{"code": "A", "name": "Waratah"}]
+  "line_groups": [
+    {"id": "T1", "name": "T1 North Shore & Western", "color": "#F99D1C", "count": 612}
+  ],
+  "fleets": [{"code": "A", "name": "Waratah", "count": 840}],
+  "carriages": [4, 8]
 }
 ```
 
-`lines` and `fleets` describe the whole day, not just the current filter, so the page can
-populate its menus consistently.
+`lines`, `line_groups`, `fleets` and `carriages` describe the whole day, not just the current
+filter, so the page can populate its menus consistently.
+
+### `GET /api/timetable/trip/<trip_id>`
+
+Full calling pattern for one scheduled trip, keyed by its `trip_id`, with an optional `date`
+query (defaults to today). Returns `503` while data loads and `404` for an unknown trip.
+
+```json
+{
+  "status": "ok",
+  "date": "2026-12-15",
+  "server_time": 1796540400,
+  "trip": { "trip_id": "150B.666.109.48.A.8.93828774", "run_number": "150B" },
+  "stop_count": 14,
+  "passing_count": 6,
+  "calling_points": [
+    {
+      "sequence": 1,
+      "station_id": "emu-plains",
+      "name": "Emu Plains",
+      "platform": "1",
+      "arrival": 1796542200,
+      "departure": 1796542230,
+      "dwell_seconds": 30,
+      "stop_type": "pickup",
+      "is_stop": true
+    }
+  ]
+}
+```
+
+`stop_type` is `stop`, `pickup` (pick-up only, no set-down), `dropoff` (set-down only, no
+pick-up) or `pass` (`is_stop: false`, the train passes without picking up or setting down).
+`arrival` and `departure` are epoch seconds, or `null` where GTFS has no time for that side.
 
 ## Runs API
 
