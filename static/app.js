@@ -1,10 +1,126 @@
 
 const map = L.map('map', { zoomControl: false }).setView([-33.8688, 151.2093], 12);
+map.createPane('railLinesPane');
+map.getPane('railLinesPane').style.zIndex = 360;
+const railLinesRenderer = L.svg({ pane: 'railLinesPane' });
 
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  attribution: '&copy; OpenStreetMap contributors',
-  maxZoom: 19
-}).addTo(map);
+const ORM_TILE_STYLES = {
+  standard: {
+    label: 'Standard',
+    description: 'Tracks, stations, signals and electrification',
+    url: 'https://tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png'
+  },
+  maxspeed: {
+    label: 'Max speed',
+    description: 'Speed limits along each line',
+    url: 'https://tiles.openrailwaymap.org/maxspeed/{z}/{x}/{y}.png'
+  },
+  signals: {
+    label: 'Signals',
+    description: 'Signals and train protection',
+    url: 'https://tiles.openrailwaymap.org/signals/{z}/{x}/{y}.png'
+  },
+  electrification: {
+    label: 'Electrification',
+    description: 'Electrification systems and voltage',
+    url: 'https://tiles.openrailwaymap.org/electrification/{z}/{x}/{y}.png'
+  },
+  gauge: {
+    label: 'Gauge',
+    description: 'Track gauges',
+    url: 'https://tiles.openrailwaymap.org/gauge/{z}/{x}/{y}.png'
+  }
+};
+
+const ORM_TILE_ATTRIBUTION =
+  '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' +
+  ' &middot; <a href="https://openrailwaymap.org/" target="_blank" rel="noopener">OpenRailwayMap</a>';
+
+const MAP_MODE_STORAGE_KEY = 'orails.mapTheme';
+const MAP_MODE_LABELS = {
+  infrastructure: 'Infrastructure',
+  operator: 'Operator',
+  lines: 'Line colours'
+};
+const OPERATOR_COLOURS = {
+  'sydney trains': '#F37021',
+  'nsw trains': '#0098CD',
+  'sydney metro': '#00954C',
+  'non-revenue': '#7B8794',
+  'other operators': '#7B8794'
+};
+
+const mapModeState = {
+  mode: 'infrastructure',
+  preset: 'standard',
+  tileLayer: null,
+  tileUrl: null,
+  tileErrorShown: false,
+  linesData: null,
+  linesLoading: false,
+  linesError: null,
+  linesRetry: null,
+  linesRetryCount: 0,
+  railLinesLayer: null,
+  lineLayers: new Map(),
+  hiddenLines: new Set(),
+  hiddenOperators: new Set(),
+  stylePanelCollapsed: null,
+  aboutTab: 'about'
+};
+
+function readMapModePrefs() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(MAP_MODE_STORAGE_KEY) || '{}');
+    if (MAP_MODE_LABELS[saved.mode]) mapModeState.mode = saved.mode;
+    if (ORM_TILE_STYLES[saved.preset]) mapModeState.preset = saved.preset;
+  } catch (err) {
+    // Ignore unreadable preferences and use the default infrastructure map.
+  }
+}
+
+function saveMapModePrefs() {
+  try {
+    localStorage.setItem(MAP_MODE_STORAGE_KEY, JSON.stringify({
+      mode: mapModeState.mode,
+      preset: mapModeState.preset
+    }));
+  } catch (err) {
+    // Map styles still switch for this session if storage is unavailable.
+  }
+}
+
+function ormTileUrl() {
+  const style = mapModeState.mode === 'infrastructure'
+    ? mapModeState.preset
+    : 'standard';
+  return (ORM_TILE_STYLES[style] || ORM_TILE_STYLES.standard).url;
+}
+
+function setBaseTile() {
+  const url = ormTileUrl();
+  if (mapModeState.tileLayer && mapModeState.tileUrl === url) return;
+  if (mapModeState.tileLayer) map.removeLayer(mapModeState.tileLayer);
+  mapModeState.tileUrl = url;
+
+  const layer = L.tileLayer(url, {
+    attribution: ORM_TILE_ATTRIBUTION,
+    maxZoom: 19,
+    minZoom: 3,
+    className: 'orm-base-tiles'
+  });
+  layer.on('tileerror', () => {
+    if (mapModeState.tileErrorShown) return;
+    mapModeState.tileErrorShown = true;
+    showMapToast('OpenRailwayMap tiles could not be loaded. Check your connection and refresh.');
+  });
+  layer.addTo(map);
+  mapModeState.tileLayer = layer;
+}
+
+readMapModePrefs();
+setBaseTile();
+L.control.scale({ position: 'bottomright', imperial: false, maxWidth: 120 }).addTo(map);
 
 // At city-wide zoom levels the run-number labels would overlap, so the
 // markers collapse to small coloured dots until the user zooms in.
@@ -49,7 +165,22 @@ function normalizeColour(value) {
   return /^[0-9a-f]{6}$/i.test(raw) ? `#${raw.toUpperCase()}` : null;
 }
 
+function operatorColourKey(name) {
+  const raw = String(name || '').trim().toLowerCase();
+  if (!raw || raw === 'unknown operator') return 'other operators';
+  if (raw.includes('sydney trains')) return 'sydney trains';
+  if (raw.includes('trainlink') || raw.includes('nsw trains')) return 'nsw trains';
+  if (raw.includes('metro')) return 'sydney metro';
+  if (raw.includes('non-revenue') || raw.includes('non revenue')) return 'non-revenue';
+  return 'other operators';
+}
+
+function operatorColourFor(name) {
+  return OPERATOR_COLOURS[operatorColourKey(name)] || OPERATOR_COLOURS['other operators'];
+}
+
 function lineColour(v) {
+  if (mapModeState.mode === 'operator') return operatorColourFor(operatorName(v));
   return normalizeColour(v.route_color) || '#6F818E';
 }
 
@@ -229,8 +360,10 @@ function popupOptions() {
     maxWidth: Math.min(286, window.innerWidth - 52),
     autoPan: true,
     keepInView: true,
-    autoPanPaddingTopLeft: L.point(10, mobile ? 58 : 16),
-    autoPanPaddingBottomRight: L.point(16, 16)
+    // Keep popups clear of the search bar / map mode bar at the top and the
+    // floating map controls on the right.
+    autoPanPaddingTopLeft: L.point(mobile ? 12 : 16, mobile ? 104 : 64),
+    autoPanPaddingBottomRight: L.point(mobile ? 56 : 68, 16)
   };
 }
 
@@ -327,11 +460,21 @@ function infraCrossingTitle(props) {
   return line ? `Level crossing · ${line}` : 'Rail level crossing';
 }
 
-function infraOsmLink(props) {
+function infraOsmDetails(props) {
   const type = infraText(props && props.osm_type);
   const id = infraText(props && props.osm_id);
-  if (!type || !id) return '';
-  return `<a class="popup-infra-link" href="https://www.openstreetmap.org/${esc(type)}/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer">Open in OpenStreetMap ↗</a>`;
+  if (!type || !id) return { id: '', links: '' };
+  const encodedType = encodeURIComponent(type);
+  const encodedId = encodeURIComponent(id);
+  const view = `https://www.openstreetmap.org/${encodedType}/${encodedId}`;
+  const edit = `https://www.openstreetmap.org/edit?editor=id&${encodedType}=${encodedId}`;
+  return {
+    id: `${type}/${id}`,
+    links: `
+      <a class="popup-infra-link" href="${view}" target="_blank" rel="noopener noreferrer">View on OpenStreetMap ↗</a>
+      <a class="popup-infra-link" href="${edit}" target="_blank" rel="noopener noreferrer">Edit in iD ↗</a>
+    `
+  };
 }
 
 function infraFact(label, value) {
@@ -340,37 +483,80 @@ function infraFact(label, value) {
   return `<div class="popup-fact"><span>${esc(label)}</span><strong>${esc(text)}</strong></div>`;
 }
 
+function infraTagsHtml(props) {
+  const skip = new Set(['id', 'osm_type', 'osm_id']);
+  const entries = Object.entries(props || {}).filter(([key, value]) =>
+    !skip.has(key) && infraText(value) !== ''
+  );
+  if (!entries.length) return '';
+  return `
+    <div class="popup-tags-title">Tags</div>
+    <dl class="popup-tags">
+      ${entries.map(([key, value]) => `
+        <div class="popup-tag">
+          <dt>${esc(key)}</dt>
+          <dd>${esc(String(value))}</dd>
+        </div>`).join('')}
+    </dl>
+  `;
+}
+
+function infraWikiLinks(props) {
+  const links = [];
+  const wikidata = infraText(props && props.wikidata);
+  if (wikidata) {
+    links.push(`<a class="popup-infra-link" href="https://www.wikidata.org/wiki/${encodeURIComponent(wikidata)}" target="_blank" rel="noopener noreferrer">Wikidata ↗</a>`);
+  }
+  const wikipedia = infraText(props && props.wikipedia);
+  if (wikipedia) {
+    let lang = 'en';
+    let title = wikipedia;
+    const match = wikipedia.match(/^([a-z-]{2,12}):(.+)$/i);
+    if (match) {
+      lang = match[1].toLowerCase();
+      title = match[2];
+    }
+    title = title.replace(/ /g, '_');
+    links.push(`<a class="popup-infra-link" href="https://${encodeURIComponent(lang)}.wikipedia.org/wiki/${encodeURIComponent(title)}" target="_blank" rel="noopener noreferrer">Wikipedia ↗</a>`);
+  }
+  return links.join(' ');
+}
+
 function infraMaintenancePopup(props) {
   const name = infraMaintenanceName(props);
+  const osm = infraOsmDetails(props);
   const facts = [
     infraFact('Facility', props.category),
     infraFact('Operator', props.operator),
-    infraFact('Status', props.status)
+    infraFact('Status', props.status),
+    infraFact('Opening date', props.opening_date),
+    infraFact('OSM ID', osm.id)
   ].join('');
-  let extra = '';
-  if (props.wikipedia) {
-    extra += `<a class="popup-infra-link" href="https://en.wikipedia.org/wiki/${encodeURIComponent(props.wikipedia)}" target="_blank" rel="noopener noreferrer">Wikipedia ↗</a> `;
-  }
-  extra += infraOsmLink(props);
+  const tags = infraTagsHtml(props);
+  const links = [infraWikiLinks(props), osm.links].filter(Boolean).join(' ');
   return `
     <span class="popup-kind kind-maint">Maintenance centre</span>
     <div class="popup-title">${esc(name)}</div>
     ${facts ? `<div class="popup-facts">${facts}</div>` : ''}
-    ${extra ? `<div>${extra}</div>` : ''}
+    ${tags}
+    ${links ? `<div class="popup-infra-links">${links}</div>` : ''}
   `;
 }
 
 function infraCrossingPopup(props) {
   const title = infraCrossingTitle(props);
   const kindLabel = props.kind === 'pedestrian' ? 'Pedestrian crossing' : 'Road level crossing';
+  const osm = infraOsmDetails(props);
   const facts = [
     infraFact('Line', props.line),
     infraFact('Operator', props.operator),
     infraFact('Protection', props.protection),
     infraFact('Access', props.access),
     infraFact('Inventory ref', props.inventory_ref),
-    infraFact('TfNSW no.', props.tfnsw_number)
+    infraFact('TfNSW no.', props.tfnsw_number),
+    infraFact('OSM ID', osm.id)
   ].join('');
+  const tags = infraTagsHtml(props);
   const source = props.source === 'osm+tfnsw'
     ? 'OpenStreetMap + Transport for NSW'
     : props.source === 'tfnsw'
@@ -380,8 +566,9 @@ function infraCrossingPopup(props) {
     <span class="popup-kind kind-crossing">${esc(kindLabel)}</span>
     <div class="popup-title">${esc(title)}</div>
     ${facts ? `<div class="popup-facts">${facts}</div>` : ''}
+    ${tags}
     <div class="popup-muted">Source: ${esc(source)}</div>
-    ${infraOsmLink(props)}
+    ${osm.links ? `<div class="popup-infra-links">${osm.links}</div>` : ''}
   `;
 }
 
@@ -575,6 +762,463 @@ function initInfrastructure() {
   map.on('zoomend', applyInfrastructureLayers);
   applyInfrastructureLayers();
   loadInfrastructure();
+}
+
+/* ---------------- OpenRailwayMap-inspired map modes ---------------- */
+
+function mapWrapElement() {
+  return document.querySelector('.map-wrap');
+}
+
+function renderStylePanel() {
+  const panel = $('mapStylePanel');
+  if (!panel) return;
+  if (mapModeState.stylePanelCollapsed == null) {
+    mapModeState.stylePanelCollapsed = window.matchMedia('(max-width: 760px)').matches;
+  }
+  const collapsed = !!mapModeState.stylePanelCollapsed;
+  const mode = mapModeState.mode;
+  const title = mode === 'infrastructure'
+    ? 'Infrastructure presets'
+    : mode === 'operator' ? 'Operator' : 'Routes';
+
+  let body = '';
+  if (mode === 'infrastructure') {
+    body = Object.entries(ORM_TILE_STYLES).map(([key, style]) => `
+      <button type="button" class="style-preset ${key === mapModeState.preset ? 'active' : ''}"
+              data-preset="${esc(key)}" role="radio" aria-checked="${key === mapModeState.preset ? 'true' : 'false'}">
+        <span class="style-radio" aria-hidden="true"></span>
+        <span class="style-preset-text">
+          <strong>${esc(style.label)}</strong>
+          <small>${esc(style.description)}</small>
+        </span>
+      </button>`).join('');
+  } else if (mapModeState.linesLoading) {
+    body = `<div class="style-panel-message">Loading ${mode === 'operator' ? 'operator' : 'route'} geometry…</div>`;
+  } else if (mapModeState.linesError) {
+    body = `
+      <div class="style-panel-message error">
+        ${esc(mapModeState.linesError)}
+        <button type="button" class="style-retry" data-style-retry>Retry</button>
+      </div>`;
+  } else if (!mapModeState.linesData) {
+    body = '<div class="style-panel-message">Loading route geometry…</div>';
+  } else if (mode === 'operator') {
+    const operators = mapModeState.linesData.operators || [];
+    body = operators.length
+      ? operators.map(op => {
+          const name = String(op.name || 'Other operators');
+          const colour = normalizeColour(op.color) || operatorColourFor(name);
+          const lineCount = Array.isArray(op.line_ids) ? op.line_ids.length : 0;
+          const visible = !mapModeState.hiddenOperators.has(name);
+          return `
+            <label class="style-option ${visible ? '' : 'is-off'}">
+              <input type="checkbox" data-operator="${esc(name)}" ${visible ? 'checked' : ''}>
+              <span class="style-swatch" style="background:${colour}" aria-hidden="true"></span>
+              <span class="style-option-text">
+                <strong>${esc(name)}</strong>
+                <small>${lineCount} line${lineCount === 1 ? '' : 's'}</small>
+              </span>
+            </label>`;
+        }).join('') + '<div class="style-panel-note">Toggle operators to show or hide their lines. Trains take the operator colour.</div>'
+      : '<div class="style-panel-message">No operator data is available yet.</div>';
+  } else {
+    const lines = mapModeState.linesData.lines || [];
+    body = lines.length
+      ? lines.map(line => {
+          const id = String(line.id || '');
+          const name = String(line.name || id || 'Route');
+          const colour = normalizeColour(line.color) || '#6F818E';
+          const routeCount = Array.isArray(line.routes) ? line.routes.length : 0;
+          const visible = !mapModeState.hiddenLines.has(id);
+          const sub = [line.operator, `${routeCount} route${routeCount === 1 ? '' : 's'}`]
+            .filter(Boolean).map(esc).join(' · ');
+          return `
+            <label class="style-option ${visible ? '' : 'is-off'}">
+              <input type="checkbox" data-line="${esc(id)}" ${visible ? 'checked' : ''}>
+              <span class="style-swatch" style="background:${colour}" aria-hidden="true"></span>
+              <span class="style-option-text">
+                <strong>${esc(name)}</strong>
+                <small>${sub}</small>
+              </span>
+            </label>`;
+        }).join('') + '<div class="style-panel-note">Toggle a route to show or hide its line on the map.</div>'
+      : '<div class="style-panel-message">No route geometry is available yet.</div>';
+  }
+
+  panel.innerHTML = `
+    <button type="button" class="style-panel-head" id="stylePanelToggle" aria-expanded="${collapsed ? 'false' : 'true'}">
+      <span>${esc(title)}</span>
+      <span class="style-panel-chevron" aria-hidden="true">${collapsed ? '▸' : '▾'}</span>
+    </button>
+    <div class="style-panel-body" ${collapsed ? 'hidden' : ''}>${body}</div>
+  `;
+}
+
+function clearRailLines() {
+  if (mapModeState.railLinesLayer && map.hasLayer(mapModeState.railLinesLayer)) {
+    map.removeLayer(mapModeState.railLinesLayer);
+  }
+  mapModeState.railLinesLayer = null;
+  mapModeState.lineLayers = new Map();
+}
+
+function applyRailLineVisibility() {
+  const root = mapModeState.railLinesLayer;
+  if (!root) return;
+  const active = mapModeState.mode === 'operator' || mapModeState.mode === 'lines';
+  if (active && !map.hasLayer(root)) root.addTo(map);
+  if (!active && map.hasLayer(root)) map.removeLayer(root);
+  if (!active) return;
+
+  mapModeState.lineLayers.forEach((entry, id) => {
+    const line = entry.line;
+    let visible = true;
+    if (mapModeState.mode === 'operator') {
+      visible = !mapModeState.hiddenOperators.has(String(line.operator || 'Other operators'));
+    } else {
+      visible = !mapModeState.hiddenLines.has(String(id));
+    }
+    if (visible && !root.hasLayer(entry.group)) root.addLayer(entry.group);
+    if (!visible && root.hasLayer(entry.group)) root.removeLayer(entry.group);
+  });
+}
+
+function renderRailLines() {
+  clearRailLines();
+  const data = mapModeState.linesData;
+  const active = mapModeState.mode === 'operator' || mapModeState.mode === 'lines';
+  if (!data || !active) return;
+
+  const root = L.layerGroup();
+  mapModeState.railLinesLayer = root;
+  root.addTo(map);
+
+  (data.lines || []).forEach(line => {
+    const colour = mapModeState.mode === 'operator'
+      ? operatorColourFor(line.operator)
+      : (normalizeColour(line.color) || '#6F818E');
+    const group = L.layerGroup();
+
+    (line.paths || []).forEach(path => {
+      if (!Array.isArray(path) || path.length < 2) return;
+      L.polyline(path, {
+        renderer: railLinesRenderer,
+        pane: 'railLinesPane',
+        color: '#071019',
+        weight: 7,
+        opacity: .5,
+        interactive: false,
+        lineCap: 'round',
+        lineJoin: 'round'
+      }).addTo(group);
+      L.polyline(path, {
+        renderer: railLinesRenderer,
+        pane: 'railLinesPane',
+        color: colour,
+        weight: 4,
+        opacity: .94,
+        interactive: false,
+        lineCap: 'round',
+        lineJoin: 'round'
+      }).addTo(group);
+    });
+
+    if (group.getLayers().length) {
+      mapModeState.lineLayers.set(String(line.id), { line, colour, group });
+    }
+  });
+
+  applyRailLineVisibility();
+}
+
+function ensureMapLines(force = false) {
+  if (mapModeState.linesData && !force) {
+    renderRailLines();
+    return;
+  }
+  if (mapModeState.linesLoading) return;
+
+  window.clearTimeout(mapModeState.linesRetry);
+  mapModeState.linesLoading = true;
+  mapModeState.linesError = null;
+  renderStylePanel();
+
+  fetch('/api/map/lines', { cache: 'no-store' })
+    .then(async response => {
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || `Route geometry unavailable (${response.status}).`);
+      }
+      if (!Array.isArray(data.lines)) {
+        throw new Error('Route geometry is unavailable.');
+      }
+      mapModeState.linesData = data;
+      mapModeState.linesError = null;
+      mapModeState.linesLoading = false;
+      mapModeState.linesRetryCount = 0;
+      renderRailLines();
+      renderStylePanel();
+    })
+    .catch(err => {
+      mapModeState.linesLoading = false;
+      mapModeState.linesError = err.message || 'Route geometry is unavailable.';
+      renderStylePanel();
+      if (mapModeState.mode !== 'infrastructure' && mapModeState.linesRetryCount < 15) {
+        mapModeState.linesRetryCount += 1;
+        mapModeState.linesRetry = window.setTimeout(() => {
+          if (mapModeState.mode !== 'infrastructure' && !mapModeState.linesData) {
+            ensureMapLines();
+          }
+        }, 4000);
+      }
+    });
+}
+
+function syncRailLines() {
+  const active = mapModeState.mode === 'operator' || mapModeState.mode === 'lines';
+  if (!active) {
+    clearRailLines();
+    return;
+  }
+  if (mapModeState.linesData) {
+    renderRailLines();
+  } else {
+    clearRailLines();
+    ensureMapLines();
+  }
+}
+
+function refreshMarkerStyles() {
+  markers.forEach((marker, id) => {
+    const vehicle = vehicleCache.get(String(id));
+    if (!vehicle) return;
+    marker.setIcon(markerIcon(vehicle));
+    marker.setPopupContent(popupHtml(vehicle));
+  });
+
+  if (trackedVehicle) {
+    renderTrainPanel(trackedVehicle);
+    if (trackedRouteLine) {
+      const colour = lineColour(trackedVehicle);
+      trackedRouteLine.setStyle({ color: colour });
+      trackedRouteEnds.forEach(end => {
+        if (end && typeof end.setStyle === 'function') end.setStyle({ fillColor: colour });
+      });
+    }
+  }
+}
+
+function renderMapLegend() {
+  const markerText = $('legendMarkerText');
+  const modeText = $('legendModeText');
+  if (markerText) {
+    markerText.textContent = mapModeState.mode === 'operator'
+      ? 'Run number · operator colour'
+      : 'Run number · line colour';
+  }
+  if (modeText) {
+    modeText.textContent = mapModeState.mode === 'operator'
+      ? 'Lines & trains · operator colour'
+      : mapModeState.mode === 'lines'
+        ? 'Lines & trains · route colour'
+        : 'OpenRailwayMap railway map';
+  }
+}
+
+function applyMapMode() {
+  setBaseTile();
+
+  const wrap = mapWrapElement();
+  if (wrap) wrap.dataset.mapMode = mapModeState.mode;
+
+  document.querySelectorAll('.map-mode-btn').forEach(button => {
+    const active = button.dataset.mapMode === mapModeState.mode;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+
+  renderStylePanel();
+  syncRailLines();
+  refreshMarkerStyles();
+  renderMapLegend();
+}
+
+function setMapMode(mode) {
+  if (!MAP_MODE_LABELS[mode]) return;
+  if (mode === mapModeState.mode) {
+    if (mode !== 'infrastructure' && !mapModeState.linesData && !mapModeState.linesLoading) {
+      mapModeState.linesRetryCount = 0;
+      ensureMapLines();
+    }
+    return;
+  }
+  mapModeState.mode = mode;
+  if (mode !== 'infrastructure') mapModeState.linesRetryCount = 0;
+  saveMapModePrefs();
+  applyMapMode();
+}
+
+const MAP_ABOUT_CONTENT = {
+  about: `
+    <h2 id="mapAboutHeading">About OpenRailsNSW</h2>
+    <p class="map-about-lead">Live train tracking across the Sydney rail network on an OpenRailwayMap-style railway map.</p>
+    <p>The base map uses OpenRailwayMap raster tiles rendered from OpenStreetMap railway data,
+       so tracks, stations, yards and railway symbols look like the OpenRailwayMap reference.
+       Infrastructure presets switch between standard, max speed, signals, electrification and
+       gauge views.</p>
+    <p>Operator and Line colours views add simplified route geometry on top of a muted railway
+       base map, colouring lines and live trains by operator or by line colour. Station details
+       and railway-yard / level-crossing popups include OpenStreetMap IDs, links and tags.</p>
+    <div class="map-about-grid">
+      <div><span>Live positions</span><strong>Transport for NSW GTFS Realtime</strong></div>
+      <div><span>Railway base map</span><strong>OpenRailwayMap · OpenStreetMap</strong></div>
+      <div><span>Station metadata</span><strong>OpenStreetMap · Wikipedia · Wikidata</strong></div>
+      <div><span>Version</span><strong>0.9.3-alpha</strong></div>
+    </div>
+    <div class="map-about-links">
+      <a href="/timetable">Network timetable ↗</a>
+      <a href="/events">Events ↗</a>
+      <a href="https://openrailwaymap.org/" target="_blank" rel="noopener noreferrer">OpenRailwayMap ↗</a>
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap ↗</a>
+      <a href="https://github.com/tx-bers/OpenRailsNSW/blob/main/API.md" target="_blank" rel="noopener noreferrer">API docs ↗</a>
+    </div>`,
+  news: `
+    <h2 id="mapAboutHeading">News</h2>
+    <div class="map-about-news">
+      <article class="map-about-news-item">
+        <span class="map-about-version">v0.9.3-alpha</span>
+        <strong>OpenRailwayMap-style live map</strong>
+        <p>New Infrastructure, Operator and Line colours map views, infrastructure presets,
+           operator and route menus, scale bar, legend and railway data popups.</p>
+      </article>
+      <article class="map-about-news-item">
+        <span class="map-about-version">v0.9.3-alpha</span>
+        <strong>Richer station &amp; railway details</strong>
+        <p>Station stop info now includes OpenStreetMap IDs, View and Edit links, photos,
+           type/state, references, network, Wikidata and Wikipedia. Maintenance centres and
+           level crossings show OSM IDs, links and tags.</p>
+      </article>
+      <article class="map-about-news-item">
+        <span class="map-about-version">v0.9.2-alpha</span>
+        <strong>Timetable &amp; live tracking</strong>
+        <p>OpenRailsNSW keeps live train tracking, station arrivals, alerts, events and the
+           TripLists-style timetable.</p>
+      </article>
+    </div>
+    <div class="map-about-links">
+      <a href="/events">Open events &amp; heritage news ↗</a>
+      <a href="/timetable">Browse the timetable ↗</a>
+    </div>`
+};
+
+function renderAboutModal() {
+  const modal = $('mapAboutModal');
+  const body = $('mapAboutBody');
+  if (!modal || !body) return;
+  const tab = mapModeState.aboutTab === 'news' ? 'news' : 'about';
+  body.innerHTML = MAP_ABOUT_CONTENT[tab];
+  modal.querySelectorAll('[data-about-tab]').forEach(button => {
+    const active = button.dataset.aboutTab === tab;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+}
+
+function setAboutModal(open, tab) {
+  const modal = $('mapAboutModal');
+  if (!modal) return;
+  if (open) {
+    if (tab) mapModeState.aboutTab = tab;
+    renderAboutModal();
+    modal.hidden = false;
+  } else {
+    modal.hidden = true;
+  }
+}
+
+function initMapModes() {
+  document.querySelectorAll('.map-mode-btn').forEach(button => {
+    button.addEventListener('click', () => setMapMode(button.dataset.mapMode));
+  });
+
+  const panel = $('mapStylePanel');
+  if (panel) {
+    panel.addEventListener('click', event => {
+      if (event.target.closest('#stylePanelToggle')) {
+        mapModeState.stylePanelCollapsed = !mapModeState.stylePanelCollapsed;
+        renderStylePanel();
+        return;
+      }
+      if (mapModeState.mode === 'infrastructure') {
+        const preset = event.target.closest('[data-preset]');
+        if (preset) {
+          const value = preset.dataset.preset;
+          if (ORM_TILE_STYLES[value] && value !== mapModeState.preset) {
+            mapModeState.preset = value;
+            saveMapModePrefs();
+            setBaseTile();
+            renderStylePanel();
+          }
+          return;
+        }
+      }
+      if (event.target.closest('[data-style-retry]')) {
+        mapModeState.linesError = null;
+        mapModeState.linesRetryCount = 0;
+        ensureMapLines(true);
+      }
+    });
+
+    panel.addEventListener('change', event => {
+      const input = event.target.closest('input[data-operator], input[data-line]');
+      if (!input) return;
+      if (input.dataset.operator != null) {
+        if (input.checked) mapModeState.hiddenOperators.delete(input.dataset.operator);
+        else mapModeState.hiddenOperators.add(input.dataset.operator);
+      } else if (input.dataset.line != null) {
+        if (input.checked) mapModeState.hiddenLines.delete(input.dataset.line);
+        else mapModeState.hiddenLines.add(input.dataset.line);
+      }
+      applyRailLineVisibility();
+      renderStylePanel();
+    });
+  }
+
+  const legendBtn = $('legendBtn');
+  const legend = $('mapLegend');
+  if (legendBtn && legend) {
+    legendBtn.addEventListener('click', () => {
+      const show = legend.hidden;
+      legend.hidden = !show;
+      legendBtn.setAttribute('aria-pressed', show ? 'true' : 'false');
+    });
+  }
+
+  const aboutBtn = $('aboutBtn');
+  if (aboutBtn) aboutBtn.addEventListener('click', () => setAboutModal(true));
+  const aboutClose = $('mapAboutClose');
+  if (aboutClose) aboutClose.addEventListener('click', () => setAboutModal(false));
+  const aboutModal = $('mapAboutModal');
+  if (aboutModal) {
+    aboutModal.addEventListener('click', event => {
+      if (event.target.closest('[data-map-about-close]')) setAboutModal(false);
+      const tab = event.target.closest('[data-about-tab]');
+      if (tab) {
+        mapModeState.aboutTab = tab.dataset.aboutTab === 'news' ? 'news' : 'about';
+        renderAboutModal();
+      }
+    });
+  }
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && aboutModal && !aboutModal.hidden) {
+      event.stopPropagation();
+      setAboutModal(false);
+    }
+  });
+
+  mapModeState.stylePanelCollapsed = window.matchMedia('(max-width: 760px)').matches;
+  applyMapMode();
 }
 
 /* ---------------- Sidebar sizing ---------------- */
@@ -1280,7 +1924,7 @@ async function loadStats() {
     const visitors = Number(stats.visitors || 0);
     const label = visitors === 1 ? 'visitor' : 'visitors';
     $('siteStats').textContent =
-      `v${stats.version || '0.9.2-alpha'} · ${visitors.toLocaleString()} ${label}`;
+      `v${stats.version || '0.9.3-alpha'} · ${visitors.toLocaleString()} ${label}`;
   } catch (err) {
     // Stats are optional; keep the static version label on failure.
   }
@@ -1367,5 +2011,6 @@ window.orailsSetSidebarState = setSidebarState;
 loadVehicles();
 loadStats();
 initInfrastructure();
+initMapModes();
 setInterval(loadVehicles, 15000);
 setInterval(loadStats, 60000);

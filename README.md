@@ -1,6 +1,6 @@
 # 🚆 OpenRailsNSW
 
-[![Version](https://img.shields.io/badge/version-0.9.2--alpha-orange?style=flat-square)](https://github.com/tx-bers/OpenRailsNSW)
+[![Version](https://img.shields.io/badge/version-0.9.3--alpha-orange?style=flat-square)](https://github.com/tx-bers/OpenRailsNSW)
 [![Status](https://img.shields.io/badge/status-alpha-orange?style=flat-square)](#project-status)
 [![GitHub stars](https://img.shields.io/github/stars/tx-bers/OpenRailsNSW?style=flat-square&logo=github)](https://github.com/tx-bers/OpenRailsNSW/stargazers)
 [![Forks](https://img.shields.io/github/forks/tx-bers/OpenRailsNSW?style=flat-square&logo=github)](https://github.com/tx-bers/OpenRailsNSW/forks)
@@ -20,11 +20,11 @@ OpenRailsNSW is a web-based railway tracking platform that displays live Sydney 
 ## Features
 
 - Live Sydney Trains vehicle positions
-- Interactive map using OpenStreetMap
+- OpenRailwayMap-style map with Infrastructure, Operator and Line colours modes, railway presets and muted base tiles
 - Vehicle information and tracking
 - Train set and carriage information where available
 - Multi-select fleet filter with live running counts
-- Station pages: upcoming trains with delays and platforms, service alerts, platforms, accessibility and lines
+- Station pages: upcoming trains with delays and platforms, service alerts, platforms, accessibility, lines and OpenStreetMap metadata with photos, references and Wikidata/Wikipedia links
 - Rare-train spotting: Empty, rare, heritage, scrap transfers and more show on the map and upcoming platforms
 - Station search and map markers
 - Train tracking with the scheduled route line, origin and destination
@@ -44,7 +44,7 @@ support? want to help? come to our discord: https://discord.gg/NsRDu8BF
 
 ## Project status
 
-**Alpha 0.9.2** — early but usable. The live map, station pages, alerts and
+**Alpha 0.9.3** - early but usable. The live map, station pages, alerts and
 rare-train spotting all work. Track a train to draw its scheduled route, see how
 fresh its last report is, and ask your own AI provider for an approximation when
 it goes quiet. Heritage and rare-event banners with AI summaries are included,
@@ -54,8 +54,14 @@ alpha.
 
 ## Changelog
 
-Latest release: **0.9.2-alpha** (17 December 2026)
+Latest release: **0.9.3-alpha** (18 December 2026)
 
+- OpenRailwayMap-style live map with OpenRailwayMap raster tiles, scale bar, legend toggle and News/About dialog
+- Infrastructure, Operator and Line colours map modes; Infrastructure presets for Standard, Max speed, Signals, Electrification and Gauge
+- Operator and line-colour route overlays with operator/route toggles and mode-aware train marker, popup and tracked-route colours
+- Enriched station stop info with OSM IDs, View/Edit links, photo, type/state, references, network, Wikidata and Wikipedia
+- Maintenance-centre and level-crossing popups with OSM IDs, links and full tag lists
+- `GET /api/stations/<station_id>/osm` station metadata endpoint and `GET /api/map/lines` route overlay endpoint
 - TripLists-style timetable rebuild: station/platform autocomplete, passing vs stopping trains, run-number search, grouped set types, carriage counts, line groups and quick dates
 - Trip cards with line badge, run number and headsign, departure/arrival times, fleet label, carriage count and hour/day separators
 - Full trip schedule dialog with platforms, arrival/departure times, dwell, pick-up/drop-off limits, pass-through points and stops-only toggle
@@ -157,7 +163,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full release history.
 - SQLite (visitor analytics and heritage events)
 - JavaScript
 - Leaflet
-- OpenStreetMap
+- OpenRailwayMap raster tiles, OpenStreetMap, Overpass API, Wikidata and Wikipedia
 - Transport for NSW GTFS Realtime and Open Data
 - Ollama, with optional Gemini/Groq/OpenRouter fallback, for event summaries
 
@@ -171,8 +177,11 @@ OpenRailsNSW provides several endpoints:
 | `/api/status` | Feed status and current version |
 | `/api/stations` | List of stations |
 | `/api/stations/<id>` | Station info, upcoming trains and alerts |
+| `/api/stations/<id>/osm` | OpenStreetMap / OpenRailwayMap metadata, references and photo for a station |
 | `/api/stats` | Website visitors, views and today's totals |
 | `/api/infrastructure` | Maintenance-centre polygons and level crossings |
+| `/api/map/lines` | Simplified route geometry grouped by line and operator |
+| `/api/timetable` | Scheduled runs with TripLists-style filters |
 | `/api/stats/badge` | shields.io badge data for the visitor counter |
 | `/api/events` | Published heritage and rare events for the banner |
 | `/api/events/admin` | Draft, published and archived events (admin token) |

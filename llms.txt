@@ -4,7 +4,7 @@
 
 ## About
 
-OpenRailsNSW displays live train positions across the Sydney rail network using Transport for NSW GTFS Realtime data. Current version: **0.9.2-alpha**.
+OpenRailsNSW displays live train positions across the Sydney rail network using Transport for NSW GTFS Realtime data. Current version: **0.9.3-alpha**.
 
 Live website: https://krsrv.tail416182.ts.net/
 
@@ -15,7 +15,8 @@ Live website: https://krsrv.tail416182.ts.net/
 - HTML and CSS: interface
 - SQLite: privacy-friendly visitor analytics and heritage events
 - Leaflet: interactive map
-- OpenStreetMap: map tiles, maintenance-centre polygons and level crossings
+- OpenRailwayMap: railway map tiles and station metadata
+- OpenStreetMap, Overpass API, Wikidata and Wikipedia: map data, maintenance-centre polygons, level crossings, station metadata and photos
 - Transport for NSW: live vehicle data and level-crossing attributes
 - Ollama (optional Gemini/Groq/OpenRouter fallback): heritage event summaries
 
@@ -31,10 +32,12 @@ Live website: https://krsrv.tail416182.ts.net/
 - `/api/vehicles` — live vehicle positions and information.
 - `/api/status` — feed status and version.
 - `/api/stations` — list of stations.
-- `/api/stations/<id>` — station details, upcoming trains and alerts.
-- `/api/stats` — website visitors, page views and today's totals.
-- `/api/stats/badge` — shields.io badge data for the visitor counter.
-- `/api/infrastructure` — maintenance-centre polygons and level crossings for the map.
+- `/api/stations/<id>` - station details, upcoming trains and alerts.
+- `/api/stations/<id>/osm` - OpenStreetMap / OpenRailwayMap metadata, references and photo for a station.
+- `/api/stats` - website visitors, page views and today's totals.
+- `/api/stats/badge` - shields.io badge data for the visitor counter.
+- `/api/infrastructure` - maintenance-centre polygons and level crossings for the map.
+- `/api/map/lines` - simplified route geometry grouped by line and operator for the map overlays.
 - `/api/events` – published heritage and rare events for the scrolling banner.
 - `/api/timetable` – scheduled runs for a date with TripLists-style filters (station and stopping-only, run number, set type, carriages, line group, keywords, time window, rare/special, pagination).
 - `/api/timetable/trip/<trip_id>` – full calling pattern for one trip with platforms, arrival/departure times, dwell and pick-up/drop-off/pass flags.

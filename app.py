@@ -55,10 +55,28 @@ ALERT_REFRESH_SECONDS = max(30, int(os.getenv("ALERT_REFRESH_SECONDS", "60")))
 STATIC_RETRY_SECONDS = 300
 UPCOMING_ALERT_WINDOW = 72 * 3600
 
-APP_VERSION = "0.9.2-alpha"
+APP_VERSION = "0.9.3-alpha"
 BASE_DIR = Path(__file__).resolve().parent
 ANALYTICS_DB = Path(os.getenv("ANALYTICS_DB", BASE_DIR / "data" / "analytics.db"))
 INFRASTRUCTURE_FILE = BASE_DIR / "static" / "infrastructure.json"
+
+# OpenRailwayMap-inspired operator colours used by the map overlays.
+OPERATOR_COLOURS = {
+    "sydney trains": "F37021",
+    "nsw trains": "0098CD",
+    "nsw trainlink": "0098CD",
+    "sydney metro": "00954C",
+    "non-revenue": "7B8794",
+    "other operators": "7B8794",
+}
+OPERATOR_ORDER = ["Sydney Trains", "NSW Trains", "Sydney Metro", "Non-revenue", "Other operators"]
+ORM_FACILITY_URL = "https://openrailwaymap.app/api/facility"
+OVERPASS_ENDPOINTS = (
+    "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
+)
+STATION_OSM_TTL_SECONDS = 24 * 3600
 
 # Heritage / rare-event submissions.
 EVENTS_DB = Path(os.getenv("EVENTS_DB", BASE_DIR / "data" / "events.db"))
@@ -166,6 +184,10 @@ service_trips = {}       # service id -> [trip id, ...]
 _timetable_cache = {}    # YYYY-MM-DD -> sorted list of timetable runs
 _infrastructure_cache = {"mtime": None, "body": None}
 _infrastructure_lock = threading.Lock()
+_map_lines_cache = {"loaded_at": 0, "body": None}
+_map_lines_lock = threading.Lock()
+_station_osm_cache = {}
+_station_osm_lock = threading.Lock()
 static_loaded_at = 0
 static_error = None
 _static_failed_at = 0
@@ -1006,6 +1028,140 @@ def _trip_stop_points(trip_id, limit=900):
     return [[round(lat, 6), round(lon, 6)] for lat, lon in points]
 
 
+def operator_colour_for(name):
+    """Stable colour for an operator / route group on the map."""
+    key = str(name or "").strip().lower()
+    return OPERATOR_COLOURS.get(key) or "7B8794"
+
+
+def _simplify_map_shape(points, limit=180):
+    """Thin a GTFS shape for the lightweight route overlay endpoint."""
+    if not points:
+        return []
+    cleaned = []
+    last = None
+    for point in points:
+        try:
+            lat, lon = float(point[0]), float(point[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        pair = (round(lat, 5), round(lon, 5))
+        if last is not None and pair == last:
+            continue
+        last = pair
+        cleaned.append(pair)
+    if len(cleaned) < 2:
+        return []
+    if len(cleaned) > limit:
+        stride = len(cleaned) / float(limit)
+        sampled = [cleaned[min(len(cleaned) - 1, int(i * stride))]
+                   for i in range(limit)]
+        if sampled[-1] != cleaned[-1]:
+            sampled.append(cleaned[-1])
+        cleaned = sampled
+    return [[lat, lon] for lat, lon in cleaned]
+
+
+def _build_map_lines_payload():
+    """Return simplified route shapes grouped by line and operator."""
+    shape_counts = defaultdict(lambda: defaultdict(int))
+    for trip in trip_lookup.values():
+        route_id = trip.get("route_id")
+        shape_id = trip.get("shape_id")
+        if route_id and shape_id:
+            shape_counts[route_id][shape_id] += 1
+
+    lines = {}
+    operators = {}
+    for route_id, route in route_lookup.items():
+        route_name = (
+            (route.get("route_short_name") or "").strip()
+            or (route.get("route_long_name") or "").strip()
+            or route_id
+        )
+        line_group = _line_group(route_id, route_name)
+        counts = shape_counts.get(route_id) or {}
+        if not counts:
+            continue
+
+        # Pick the longest of the five most-used patterns for this route.
+        best_points = []
+        for shape_id, _count in sorted(
+            counts.items(), key=lambda item: item[1], reverse=True
+        )[:5]:
+            candidate = shape_lookup.get(shape_id) or []
+            if len(candidate) > len(best_points):
+                best_points = candidate
+        path = _simplify_map_shape(best_points)
+        if not path:
+            continue
+
+        agency = agency_lookup.get(route.get("agency_id")) or route.get("agency_id")
+        operator = (
+            "Non-revenue" if line_group == "NONREV"
+            else (agency or "Other operators")
+        )
+        if operator not in OPERATOR_COLOURS and operator not in OPERATOR_ORDER:
+            # Keep live agency names consistent with the overlay grouping.
+            operator = str(operator).strip() or "Other operators"
+
+        entry = lines.get(line_group)
+        if entry is None:
+            entry = {
+                "id": line_group,
+                "name": _line_group_name(line_group, route_name),
+                "color": _hex_colour(route.get("route_color")) or "6F818E",
+                "operator": operator,
+                "operator_color": operator_colour_for(operator),
+                "paths": [],
+                "routes": [],
+            }
+            lines[line_group] = entry
+        elif entry.get("color") == "6F818E":
+            colour = _hex_colour(route.get("route_color"))
+            if colour:
+                entry["color"] = colour
+        if route_id not in {item["route_id"] for item in entry["routes"]}:
+            entry["routes"].append({"route_id": route_id, "name": route_name})
+        entry["paths"].append(path)
+
+        op_entry = operators.get(operator)
+        if op_entry is None:
+            op_entry = {
+                "id": operator,
+                "name": operator,
+                "color": operator_colour_for(operator),
+                "line_ids": [],
+            }
+            operators[operator] = op_entry
+        if line_group not in op_entry["line_ids"]:
+            op_entry["line_ids"].append(line_group)
+
+    group_order = {key: index for index, key in enumerate(LINE_GROUP_ORDER)}
+    ordered_lines = sorted(
+        lines.values(),
+        key=lambda item: (
+            group_order.get(item["id"], 999),
+            str(item["name"]).lower(),
+        ),
+    )
+    operator_order = {key: index for index, key in enumerate(OPERATOR_ORDER)}
+    ordered_operators = sorted(
+        operators.values(),
+        key=lambda item: (
+            operator_order.get(item["name"], 999),
+            str(item["name"]).lower(),
+        ),
+    )
+    return {
+        "status": "ok",
+        "lines": ordered_lines,
+        "operators": ordered_operators,
+        "line_count": len(ordered_lines),
+        "path_count": sum(len(line["paths"]) for line in ordered_lines),
+    }
+
+
 # ---------------------------------------------------------------------------
 # Live vehicles
 # ---------------------------------------------------------------------------
@@ -1694,6 +1850,346 @@ def _stations_unavailable():
         message = static_error or "Station data is still loading. Try again in a moment."
 
     return jsonify({"status": "loading", "message": message}), 503
+
+
+# ---------------------------------------------------------------------------
+# OpenStreetMap / OpenRailwayMap enrichment for stations
+# ---------------------------------------------------------------------------
+
+def _osm_list(value):
+    if value is None:
+        return []
+    values = value if isinstance(value, (list, tuple)) else [value]
+    result = []
+    for item in values:
+        for part in str(item).split(";"):
+            part = part.strip()
+            if part and part not in result:
+                result.append(part)
+    return result
+
+
+def _osm_type_word(value):
+    code = str(value or "").strip().lower()
+    return {
+        "n": "node", "node": "node",
+        "w": "way", "way": "way",
+        "r": "relation", "relation": "relation",
+    }.get(code)
+
+
+def _osm_distance_to_station(lat, lon, station_lat, station_lon):
+    """Distance in km, tolerating ORM's swapped lat/lon fields for AU."""
+    try:
+        lat, lon = float(lat), float(lon)
+        station_lat, station_lon = float(station_lat), float(station_lon)
+    except (TypeError, ValueError):
+        return None
+    direct = _point_distance_km((lat, lon), (station_lat, station_lon))
+    swapped = _point_distance_km((lon, lat), (station_lat, station_lon))
+    return min(direct, swapped)
+
+
+def _osm_wiki_photo(wikipedia, images):
+    """Find a representative photo from OSM image tags or Wikipedia."""
+    for image in _osm_list(images):
+        if image.lower().startswith(("http://", "https://")):
+            return image
+        filename = image[5:] if image.lower().startswith("file:") else image
+        if filename:
+            return (
+                "https://commons.wikimedia.org/wiki/Special:FilePath/"
+                + quote(filename, safe="")
+                + "?width=800"
+            )
+    if not images and not wikipedia:
+        return None
+    headers = {"User-Agent": f"OpenRailsNSW/{APP_VERSION} (station photos)"}
+    for entry in _osm_list(wikipedia):
+        if ":" in entry:
+            lang, title = entry.split(":", 1)
+            lang = re.sub(r"[^a-zA-Z-]", "", lang).lower() or "en"
+        else:
+            lang, title = "en", entry
+        title = title.replace("_", " ").strip()
+        if not title:
+            continue
+        try:
+            response = requests.get(
+                f"https://{lang}.wikipedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "titles": title,
+                    "prop": "pageimages",
+                    "piprop": "thumbnail",
+                    "pithumbsize": 640,
+                    "format": "json",
+                    "redirects": 1,
+                },
+                headers=headers,
+                timeout=5,
+            )
+            response.raise_for_status()
+            pages = ((response.json() or {}).get("query") or {}).get("pages") or {}
+            for page in pages.values():
+                thumb = (page or {}).get("thumbnail") or {}
+                source = thumb.get("source")
+                if source:
+                    return str(source).split("?", 1)[0]
+        except Exception:
+            continue
+    return None
+
+
+def _normalize_osm_station(osm_type, osm_id, raw=None, tags=None, source="OpenStreetMap"):
+    raw = raw or {}
+    tags = {str(k): str(v) for k, v in (tags or {}).items()}
+    osm_type = _osm_type_word(osm_type) or str(osm_type or "node").lower()
+    osm_id = str(osm_id)
+
+    feature = raw.get("feature") or (
+        "station" if tags.get("railway") in ("station", "halt") else "station"
+    )
+    state = raw.get("state") or "present"
+    station_type = raw.get("station") or tags.get("station")
+    if not station_type and (
+        tags.get("train") == "yes" or tags.get("railway") == "station"
+    ):
+        station_type = "train"
+    railway = raw.get("railway") or tags.get("railway") or feature
+
+    operator = _osm_list(raw.get("operator")) or _osm_list(tags.get("operator"))
+    owner = _osm_list(raw.get("owner")) or _osm_list(tags.get("owner"))
+    network = _osm_list(raw.get("network")) or _osm_list(tags.get("network"))
+    wikidata = _osm_list(raw.get("wikidata")) or _osm_list(tags.get("wikidata"))
+    wikipedia = _osm_list(raw.get("wikipedia")) or _osm_list(tags.get("wikipedia"))
+    wikimedia_commons = (
+        _osm_list(raw.get("wikimedia_commons"))
+        or _osm_list(tags.get("wikimedia_commons"))
+    )
+    images = _osm_list(raw.get("image")) or _osm_list(tags.get("image"))
+    mapillary = _osm_list(raw.get("mapillary")) or _osm_list(tags.get("mapillary"))
+
+    references = raw.get("references") if isinstance(raw.get("references"), dict) else {}
+    references = {str(k): str(v) for k, v in references.items() if v not in (None, "")}
+    railway_ref = raw.get("railway_ref") or tags.get("railway:ref")
+    uic_ref = raw.get("uic_ref") or tags.get("uic_ref")
+    if railway_ref and "railway-ref" not in references:
+        references["railway-ref"] = str(railway_ref)
+    if tags.get("ref") and "ref" not in references:
+        references["ref"] = tags["ref"]
+    if uic_ref and "uic" not in references:
+        references["uic"] = str(uic_ref)
+
+    note = "; ".join(_osm_list(raw.get("note"))) or tags.get("note")
+    description = (
+        "; ".join(_osm_list(raw.get("description"))) or tags.get("description")
+    )
+
+    clean_tags = dict(tags)
+    if not clean_tags:
+        if railway:
+            clean_tags["railway"] = str(railway)
+        if station_type:
+            clean_tags["station"] = str(station_type)
+        for key, values in (
+            ("operator", operator), ("owner", owner), ("network", network),
+            ("wikidata", wikidata), ("wikipedia", wikipedia),
+            ("wikimedia_commons", wikimedia_commons), ("image", images),
+        ):
+            if values:
+                clean_tags[key] = "; ".join(values)
+        if railway_ref:
+            clean_tags["railway:ref"] = str(railway_ref)
+        if uic_ref:
+            clean_tags["uic_ref"] = str(uic_ref)
+        if note:
+            clean_tags["note"] = str(note)
+        if description:
+            clean_tags["description"] = str(description)
+
+    return {
+        "osm_type": osm_type,
+        "osm_type_code": osm_type[0].upper(),
+        "osm_id": osm_id,
+        "name": raw.get("name") or tags.get("name"),
+        "localized_name": (
+            raw.get("localized_name") or raw.get("name") or tags.get("name")
+        ),
+        "feature": feature,
+        "state": state,
+        "station": station_type,
+        "railway": railway,
+        "railway_ref": railway_ref,
+        "uic_ref": uic_ref,
+        "references": references,
+        "operator": operator,
+        "owner": owner,
+        "network": network,
+        "wikidata": wikidata,
+        "wikipedia": wikipedia,
+        "wikimedia_commons": wikimedia_commons,
+        "image": images,
+        "mapillary": mapillary,
+        "note": note,
+        "description": description,
+        "tags": clean_tags,
+        "source": source,
+        "view_url": f"https://www.openstreetmap.org/{osm_type}/{osm_id}",
+        "edit_url": (
+            f"https://www.openstreetmap.org/edit?editor=id&{osm_type}={osm_id}"
+        ),
+    }
+
+
+def _openrailwaymap_station(station):
+    try:
+        response = requests.get(
+            ORM_FACILITY_URL,
+            params={"name": station["name"], "limit": 200, "lang": "en"},
+            headers={
+                "User-Agent": f"OpenRailsNSW/{APP_VERSION} (station enrichment)",
+                "Referer": "https://openrailwaymap.app/",
+            },
+            timeout=8,
+        )
+        response.raise_for_status()
+        candidates = response.json() or []
+    except Exception:
+        return None
+    if not isinstance(candidates, list):
+        return None
+
+    best = None
+    best_score = None
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        ids = candidate.get("osm_ids") or []
+        types = candidate.get("osm_types") or []
+        if not ids or not types:
+            continue
+        distance = _osm_distance_to_station(
+            candidate.get("latitude"), candidate.get("longitude"),
+            station.get("latitude"), station.get("longitude"),
+        )
+        if distance is None or distance > 5.0:
+            continue
+        score = distance * 1000.0
+        if candidate.get("feature") != "station":
+            score += 2500.0
+        if candidate.get("state") not in (None, "present"):
+            score += 3000.0
+        station_type = candidate.get("station")
+        if station_type == "train":
+            score -= 250.0
+        elif station_type in ("light_rail", "tram", "subway"):
+            score += 3000.0
+        if best_score is None or score < best_score:
+            best_score = score
+            best = (types[0], ids[0], candidate)
+    if not best:
+        return None
+    osm_type, osm_id, raw = best
+    return _normalize_osm_station(
+        osm_type, osm_id, raw=raw, source="OpenRailwayMap / OpenStreetMap"
+    )
+
+
+def _overpass_station(station):
+    """Lookup station tags from OpenStreetMap via Overpass."""
+    try:
+        lat = float(station["latitude"])
+        lon = float(station["longitude"])
+    except (TypeError, ValueError):
+        return None
+    query = (
+        '[out:json][timeout:18];'
+        f'(nwr["railway"~"station|halt"](around:800,{lat:.6f},{lon:.6f}););'
+        'out tags center;'
+    )
+    headers = {"User-Agent": f"OpenRailsNSW/{APP_VERSION} (station enrichment)"}
+    payload = None
+    for endpoint in OVERPASS_ENDPOINTS:
+        try:
+            response = requests.get(
+                endpoint, params={"data": query}, headers=headers, timeout=20
+            )
+            response.raise_for_status()
+            payload = response.json()
+            break
+        except Exception:
+            continue
+    if not isinstance(payload, dict):
+        return None
+
+    station_name = str(station.get("name") or "").strip().casefold()
+    best = None
+    best_score = None
+    for element in payload.get("elements") or []:
+        if not isinstance(element, dict):
+            continue
+        tags = element.get("tags") or {}
+        if not tags:
+            continue
+        center = element.get("center") or {}
+        element_lat = element.get("lat", center.get("lat"))
+        element_lon = element.get("lon", center.get("lon"))
+        distance = _osm_distance_to_station(
+            element_lat, element_lon, station.get("latitude"), station.get("longitude")
+        )
+        if distance is None or distance > 2.0:
+            continue
+        score = distance * 1000.0
+        name = str(tags.get("name") or "").strip().casefold()
+        if name == station_name:
+            score -= 400.0
+        elif station_name and (station_name in name or name in station_name):
+            score -= 150.0
+        else:
+            score += 500.0
+        railway_value = str(tags.get("railway") or "")
+        station_value = str(tags.get("station") or "")
+        if railway_value == "halt":
+            score += 350.0
+        if station_value in ("light_rail", "tram", "subway"):
+            score += 3000.0
+        if railway_value not in ("station", "halt"):
+            score += 3000.0
+        if best_score is None or score < best_score:
+            best_score = score
+            best = element
+    if not best:
+        return None
+    return _normalize_osm_station(
+        best.get("type"), best.get("id"), tags=best.get("tags") or {},
+        source="OpenStreetMap (Overpass)",
+    )
+
+
+def _station_osm_payload(station, force=False):
+    cached = _station_osm_cache.get(station["id"])
+    now = time.time()
+    if cached and not force:
+        ttl = STATION_OSM_TTL_SECONDS if cached.get("osm") else 600
+        if now - cached.get("fetched_at", 0) < ttl:
+            return cached
+
+    record = _openrailwaymap_station(station)
+    if not record:
+        record = _overpass_station(station)
+    if record:
+        record["photo"] = _osm_wiki_photo(
+            record.get("wikipedia"), record.get("image")
+        )
+    entry = {
+        "fetched_at": now,
+        "osm": record,
+        "status": "ok" if record else "unavailable",
+    }
+    with _station_osm_lock:
+        _station_osm_cache[station["id"]] = entry
+    return entry
 
 
 # ---------------------------------------------------------------------------
@@ -3699,6 +4195,40 @@ def infrastructure():
     return response
 
 
+@app.get("/api/map/lines")
+def map_lines():
+    """Simplified live-track route geometry grouped by line and operator."""
+    ensure_static_loaded_async()
+    if not route_lookup:
+        return jsonify({
+            "status": "loading",
+            "message": "Route geometry is still loading. Try again in a moment.",
+        }), 503
+
+    now = time.time()
+    with _map_lines_lock:
+        if (
+            _map_lines_cache["body"] is None
+            or now - _map_lines_cache["loaded_at"] > 3600
+        ):
+            try:
+                payload = _build_map_lines_payload()
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            except Exception as exc:
+                print(f"Map route geometry unavailable: {exc}")
+                return jsonify({
+                    "status": "error",
+                    "message": "Route geometry could not be built.",
+                }), 503
+            _map_lines_cache["loaded_at"] = now
+            _map_lines_cache["body"] = body
+        body = _map_lines_cache["body"]
+
+    response = app.response_class(body, mimetype="application/json")
+    response.headers["Cache-Control"] = "public, max-age=1800"
+    return response
+
+
 @app.get("/api/journey")
 def journey():
     """Route geometry and endpoints for a tracked trip."""
@@ -4984,7 +5514,41 @@ def station_detail(station_id):
             "alerts_error": alerts_state["error"],
             "alerts_updated_at": alerts_state["updated_at"],
         },
+        "osm_endpoint": f"/api/stations/{station_id}/osm",
     })
+
+
+@app.get("/api/stations/<station_id>/osm")
+def station_osm(station_id):
+    """Cached OpenStreetMap / OpenRailwayMap details for a station."""
+    unavailable = _stations_unavailable()
+    if unavailable:
+        return unavailable
+
+    station = station_lookup.get(station_id)
+    if station is None:
+        return jsonify({
+            "status": "not_found",
+            "message": f"Unknown station '{station_id}'.",
+        }), 404
+
+    cached_before = _station_osm_cache.get(station_id)
+    refresh = request.args.get("refresh", "").strip().lower() in ("1", "true", "yes")
+    entry = _station_osm_payload(station, force=refresh)
+    record = entry.get("osm")
+
+    response = jsonify({
+        "status": entry.get("status", "ok" if record else "unavailable"),
+        "station_id": station_id,
+        "osm": record,
+        "cached": bool(
+            cached_before and cached_before is entry
+        ),
+    })
+    response.headers["Cache-Control"] = (
+        "public, max-age=600" if record else "no-store"
+    )
+    return response
 
 
 @app.get("/api/info")
@@ -4998,6 +5562,8 @@ def api_info():
         "stations_endpoint": "/api/stations",
         "stats_endpoint": "/api/stats",
         "infrastructure_endpoint": "/api/infrastructure",
+        "map_lines_endpoint": "/api/map/lines",
+        "station_osm_endpoint": "/api/stations/<station_id>/osm",
         "github": "https://github.com/tx-bers/OpenRailsNSW",
 "documentation": {
     "api": "https://github.com/tx-bers/OpenRailsNSW/blob/main/API.md",

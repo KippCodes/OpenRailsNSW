@@ -3,7 +3,40 @@
 All notable changes to **OpenRailsNSW** are recorded here. The project is in alpha, so
 versions use the `0.x.y-alpha` format and may include breaking changes.
 
-## [0.9.2-alpha] – 17 December 2026
+## [0.9.3-alpha] - 18 December 2026
+
+### Added
+
+- **OpenRailwayMap-style live map**: replaced the default OpenStreetMap Carto base with
+  OpenRailwayMap raster tiles, muted behind route overlays, plus a scale bar and
+  OpenRailwayMap attribution.
+- **Map mode selector** with Infrastructure, Operator and Line colours. Infrastructure
+  offers Standard, Max speed, Signals, Electrification and Gauge presets. Operator and Line
+  colours add simplified GTFS route geometry over a muted base, with operator and route
+  toggles and mode-aware train marker, popup and tracked-route colours.
+- **Enriched station stop info** backed by `GET /api/stations/<station_id>/osm` (with
+  `?refresh=1` to bypass caches): OSM feature type/id, View and Edit links, photo,
+  type/state, references, network, operator/owner, Wikidata, Wikipedia and notes. Results
+  are cached in memory.
+- **Richer infrastructure popups**: maintenance centres and level crossings now show an
+  explicit OSM `type/id`, View and Edit links and a table of OSM/TfNSW tag key-values.
+- **News and About dialog** opened from the map toolbar, with About and News tabs, plus a
+  legend show/hide button.
+- `GET /api/map/lines` returns cached simplified route shapes grouped by line and operator
+  for the map overlays.
+- `/api/info` now lists `map_lines_endpoint` and `station_osm_endpoint`, and
+  `/api/stations/<station_id>` includes `osm_endpoint`.
+
+### Changed
+
+- Map mode and infrastructure preset choices are saved per device in `orails.mapTheme`,
+  alongside existing infrastructure layer preferences.
+- Station stop info separates **Routes stopping here** and adds an OpenStreetMap /
+  OpenRailwayMap section above access, platforms and details.
+- OpenStreetMap station lookup tries OpenRailwayMap first and falls back to Overpass;
+  Wikipedia page images provide station photos when available.
+
+## [0.9.2-alpha] - 17 December 2026
 
 ### Added
 

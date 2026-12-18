@@ -13,6 +13,11 @@
   let detail = null;
   let requestSeq = 0;
   let toastTimer = null;
+  let osmDetail = null;
+  let osmStatus = 'idle';
+  let osmError = null;
+  let osmSeq = 0;
+  const osmCache = new Map();
   const expandedTrips = new Set();
 
   const panel = $('stationPanel');
@@ -199,6 +204,10 @@
     openId = id;
     detail = null;
     requestSeq++;
+    osmSeq++;
+    osmDetail = osmCache.get(id) || null;
+    osmError = null;
+    osmStatus = osmDetail ? 'ok' : 'idle';
     expandedTrips.clear();
     activeTab = 'trains';
     panel.querySelectorAll('.st-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === 'trains'));
@@ -217,16 +226,47 @@
     if (pan) map.setView([known.latitude, known.longitude], Math.max(map.getZoom(), 14));
 
     loadDetail(id);
+    if (!osmDetail) loadStationOsm(id);
   }
 
   function closeStation() {
     openId = null;
     detail = null;
     requestSeq++;
+    osmSeq++;
+    osmDetail = null;
+    osmStatus = 'idle';
+    osmError = null;
     expandedTrips.clear();
     panel.hidden = true;
     history.replaceState(null, '', location.pathname + location.search);
     highlightSelected();
+  }
+
+  async function loadStationOsm(id, refresh = false) {
+    const seq = ++osmSeq;
+    osmStatus = 'loading';
+    osmError = null;
+    osmDetail = null;
+    if (activeTab === 'info') renderBody();
+
+    try {
+      const query = refresh ? '?refresh=1' : '';
+      const response = await fetch(`/api/stations/${encodeURIComponent(id)}/osm${query}`, { cache: 'no-store' });
+      const data = await response.json().catch(() => ({}));
+      if (seq !== osmSeq || id !== openId) return;
+      if (!response.ok) throw new Error(data.message || `Server returned ${response.status}`);
+
+      osmDetail = data.osm || null;
+      osmStatus = osmDetail ? 'ok' : 'unavailable';
+      if (osmDetail) osmCache.set(id, osmDetail);
+    } catch (err) {
+      if (seq !== osmSeq || id !== openId) return;
+      osmError = err.message || 'OpenStreetMap details are unavailable.';
+      osmStatus = 'error';
+    }
+
+    if (activeTab === 'info') renderBody();
   }
 
   async function loadDetail(id) {
@@ -429,6 +469,121 @@
     }).join('');
   }
 
+  function humanText(value) {
+    const raw = String(value ?? '').trim().replace(/_/g, ' ');
+    if (!raw) return '';
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+  }
+
+  function asList(value) {
+    if (value == null) return [];
+    const items = Array.isArray(value) ? value : [value];
+    const result = [];
+    items.forEach(item => {
+      String(item ?? '').split(';').forEach(part => {
+        const text = part.trim();
+        if (text && !result.includes(text)) result.push(text);
+      });
+    });
+    return result;
+  }
+
+  function wikipediaHref(entry) {
+    const raw = String(entry || '').trim();
+    if (!raw) return '';
+    const match = raw.match(/^([a-z-]{2,12}):(.+)$/i);
+    const lang = match ? match[1].toLowerCase() : 'en';
+    const title = (match ? match[2] : raw).trim().replace(/ /g, '_');
+    if (!title) return '';
+    return `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(title)}`;
+  }
+
+  function osmSectionHtml() {
+    if (osmStatus === 'loading' || osmStatus === 'idle') {
+      return '<div class="st-osm-state">Loading OpenStreetMap details…</div>';
+    }
+    if (osmStatus === 'error') {
+      return `
+        <div class="st-osm-state error">
+          ${esc(osmError || 'OpenStreetMap details are unavailable.')}
+          <button type="button" class="st-osm-retry" data-retry-osm>Retry</button>
+        </div>`;
+    }
+    if (!osmDetail) {
+      return `
+        <div class="st-osm-state">
+          OpenStreetMap details are not available for this station right now.
+          <button type="button" class="st-osm-retry" data-retry-osm>Retry</button>
+        </div>`;
+    }
+
+    const o = osmDetail;
+    const osmType = String(o.osm_type || 'node');
+    const osmId = String(o.osm_id || '');
+    const viewUrl = o.view_url || `https://www.openstreetmap.org/${encodeURIComponent(osmType)}/${encodeURIComponent(osmId)}`;
+    const editUrl = o.edit_url || `https://www.openstreetmap.org/edit?editor=id&${encodeURIComponent(osmType)}=${encodeURIComponent(osmId)}`;
+    const photo = o.photo
+      ? `<img class="st-osm-photo" src="${esc(o.photo)}" alt="${esc(o.name || detail.station.name)}" loading="lazy" referrerpolicy="no-referrer">`
+      : '<div class="st-osm-photo placeholder">No photo available</div>';
+
+    const typeLabel = [
+      humanText(o.feature || 'station'),
+      humanText(o.station)
+    ].filter((value, index, arr) => value && arr.indexOf(value) === index).join(' · ') || 'Station';
+    const stateLabel = humanText(o.state || 'present') || 'Present';
+    const networks = asList(o.network);
+    const operators = asList(o.operator);
+    const owners = asList(o.owner);
+    const references = Object.entries(o.references || {}).filter(([, value]) => String(value ?? '').trim() !== '');
+    const wikidata = asList(o.wikidata);
+    const wikipedia = asList(o.wikipedia);
+    const notes = [o.description, o.note].map(value => String(value || '').trim()).filter(Boolean);
+
+    const refRows = references.length
+      ? references.map(([key, value]) => `
+          <div class="st-kv"><span>Reference · ${esc(key)}</span><span>${esc(value)}</span></div>`).join('')
+      : '<div class="st-kv"><span>References</span><span>—</span></div>';
+
+    const wikidataLinks = wikidata.length
+      ? wikidata.map(id => `<a href="https://www.wikidata.org/wiki/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer">${esc(id)} ↗</a>`).join(', ')
+      : '—';
+
+    const wikipediaLinks = wikipedia.length
+      ? wikipedia.map(entry => {
+          const href = wikipediaHref(entry);
+          const label = String(entry).replace(/^[a-z-]{2,12}:/i, '').replace(/_/g, ' ');
+          return href
+            ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>`
+            : esc(label);
+        }).join(', ')
+      : '—';
+
+    return `
+      <div class="st-osm-card">
+        ${photo}
+        <div class="st-osm-info">
+          <strong class="st-osm-name">${esc(o.name || o.localized_name || detail.station.name)}</strong>
+          <span class="st-osm-id">OSM ${esc(osmType)}/${esc(osmId)}</span>
+          <div class="st-osm-links">
+            <a href="${esc(viewUrl)}" target="_blank" rel="noopener noreferrer">View on OSM ↗</a>
+            <a href="${esc(editUrl)}" target="_blank" rel="noopener noreferrer">Edit in iD ↗</a>
+          </div>
+        </div>
+      </div>
+      <div class="st-kv"><span>OSM ID</span><span>${esc(osmType)}/${esc(osmId)}</span></div>
+      <div class="st-kv"><span>Type</span><span>${esc(typeLabel)}</span></div>
+      <div class="st-kv"><span>State</span><span>${esc(stateLabel)}</span></div>
+      <div class="st-kv"><span>Network</span><span>${esc(networks.join(', ') || '—')}</span></div>
+      <div class="st-kv"><span>Operator</span><span>${esc(operators.join(', ') || '—')}</span></div>
+      <div class="st-kv"><span>Owner</span><span>${esc(owners.join(', ') || '—')}</span></div>
+      ${refRows}
+      <div class="st-kv"><span>Wikidata</span><span>${wikidataLinks}</span></div>
+      <div class="st-kv"><span>Wikipedia</span><span>${wikipediaLinks}</span></div>
+      ${notes.length ? `<p class="st-osm-note">${esc(notes.join(' · '))}</p>` : ''}
+      <div class="st-osm-source">Source: ${esc(o.source || 'OpenStreetMap')}</div>
+    `;
+  }
+
   function infoHtml() {
     const s = detail.station;
     const access = s.accessible === true ? ['ok', '♿ Step-free access'] :
@@ -449,6 +604,10 @@
       </div>`).join('');
 
     return `
+      <section class="st-section st-osm-section">
+        <div class="st-section-title">OPENSTREETMAP / OPENRAILWAYMAP</div>
+        ${osmSectionHtml()}
+      </section>
       <section class="st-section">
         <div class="st-section-title">ACCESS</div>
         <div class="st-access big ${access[0]}">${access[1]}</div>
@@ -458,17 +617,27 @@
         ${platforms || '<div class="st-empty small">No platform data.</div>'}
       </section>
       <section class="st-section">
-        <div class="st-section-title">LINES STOPPING HERE</div>
-        ${lines || '<div class="st-empty small">No line data.</div>'}
+        <div class="st-section-title">ROUTES STOPPING HERE</div>
+        ${lines || '<div class="st-empty small">No route data.</div>'}
       </section>
       <section class="st-section">
         <div class="st-section-title">DETAILS</div>
         <div class="st-kv"><span>Station ID</span><span>${esc(s.id)}</span></div>
+        <div class="st-kv"><span>OSM ID</span><span>${osmDetail ? `${esc(osmDetail.osm_type || 'node')}/${esc(osmDetail.osm_id)}` : '—'}</span></div>
         <div class="st-kv"><span>Location</span><span>${s.latitude != null ? `${s.latitude.toFixed(5)}, ${s.longitude.toFixed(5)}` : '—'}</span></div>
       </section>`;
   }
 
   body.addEventListener('click', event => {
+    const retryOsm = event.target.closest('[data-retry-osm]');
+    if (retryOsm) {
+      if (openId) {
+        osmCache.delete(openId);
+        loadStationOsm(openId, true);
+      }
+      return;
+    }
+
     const toggle = event.target.closest('[data-passing-toggle]');
     if (toggle && !event.target.closest('.st-track')) {
       const wrap = toggle.closest('.st-train-wrap');

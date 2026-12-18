@@ -119,6 +119,7 @@ Optional query parameter: `limit` (1-60, default 20) caps the number of upcoming
 | passing | Rare and non-revenue trains (XPT, Xplorer, empty trains, engineering vehicles) that run through without stopping (see below) |
 | alerts | Current and upcoming alerts (see below) |
 | realtime | `server_time`, `arrivals_updated_at`, `alerts_updated_at`, and `arrivals_error` / `alerts_error` if a feed is failing |
+| osm_endpoint | Path to the station's OpenStreetMap enrichment endpoint |
 
 Each **arrival** has: `trip_id`, `vehicle_id`, `route_id`, `route_name`, `route_long_name`, `route_color`,
 `route_text_color`, `destination`, `platform`, `time` (epoch seconds), `due_seconds`,
@@ -137,6 +138,53 @@ Each **alert** has: `id`, `header`, `description`, `url`, `cause`, `effect`, `ac
 - `station` - the alert names this station or one of its platforms
 - `mentioned` - the alert text names the station but has no stop id
 - `line` - the alert applies to a line that stops here
+
+### `GET /api/stations/<station_id>/osm`
+
+Returns OpenStreetMap / OpenRailwayMap enrichment for a station. The server first asks
+OpenRailwayMap's facility API and falls back to the Overpass API, then tries Wikipedia for a
+photo. Successful records are cached in memory for 24 hours; negative results are cached
+for 10 minutes. Pass `?refresh=1` to bypass the cache for a retry.
+
+```json
+{
+  "status": "ok",
+  "station_id": "200060",
+  "osm": {
+    "osm_type": "way",
+    "osm_id": "679354513",
+    "name": "Central railway station, Sydney",
+    "localized_name": "Central railway station, Sydney",
+    "feature": "station",
+    "state": "present",
+    "station": "train",
+    "railway": "station",
+    "railway_ref": null,
+    "uic_ref": null,
+    "references": {},
+    "operator": ["Sydney Trains"],
+    "owner": [],
+    "network": [],
+    "wikidata": ["Q1585639"],
+    "wikipedia": ["en:Central railway station, Sydney"],
+    "wikimedia_commons": [],
+    "image": [],
+    "mapillary": [],
+    "note": null,
+    "description": null,
+    "tags": {},
+    "source": "OpenRailwayMap / OpenStreetMap",
+    "view_url": "https://www.openstreetmap.org/way/679354513",
+    "edit_url": "https://www.openstreetmap.org/edit?editor=id&way=679354513",
+    "photo": "https://commons.wikimedia.org/wiki/Special:FilePath/..."
+  },
+  "cached": false
+}
+```
+
+`status` is `ok` when a record is returned or `unavailable` when no matching OSM station
+could be found. Unknown station ids return `404`; while the static timetable is loading the
+endpoint returns `503` with a `message`.
 
 ## Statistics API
 
@@ -201,6 +249,34 @@ pedestrian crossings. Light rail/tram tracks, disused, abandoned, proposed and h
 lines are excluded, except where a TfNSW public-road record supplies the crossing. TfNSW
 records are matched to OSM nodes by inventory reference, road and distance; unmatched TfNSW
 records within the bounding box are added.
+
+## Map overlay API
+
+### `GET /api/map/lines`
+
+Returns simplified GTFS route shapes for the Operator and Line colours map modes, grouped
+by line group and operator. Built from static timetable `routes.txt` and `shapes.txt` and
+cached in memory for one hour.
+
+| Field | Description |
+|---|---|
+| `status` | `ok` when geometry is available |
+| `lines` | Line groups with `id`, `name`, `color`, `operator`, `operator_color`, `routes` and `paths` |
+| `operators` | Operator groups with `id`, `name`, `color` and `line_ids` |
+| `line_count` | Number of line groups with geometry |
+| `path_count` | Total simplified paths |
+
+Each path is a list of `[latitude, longitude]` pairs (up to 180 points), thinned from the
+longest of the route's five most-used shapes. Returns `503` with `"status": "loading"`
+while the static timetable is still loading.
+
+## Map tiles
+
+The map uses OpenRailwayMap raster tiles from
+`https://tiles.openrailwaymap.org/{style}/{z}/{x}/{y}.png`, with styles `standard`,
+`maxspeed`, `signals`, `electrification` and `gauge`. Operator and Line colours modes use
+the `standard` base under muted CSS filters and local route overlays. Station stop info
+uses `GET /api/stations/<station_id>/osm` for OpenStreetMap metadata and photos.
 
 ## Heritage events API
 
