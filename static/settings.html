@@ -223,8 +223,8 @@
 
       <div class="setting-row">
         <div class="setting-label">
-          <strong>Station markers</strong>
-          <span>Station pins appear from zoom 11. Station search still works when hidden.</span>
+          <strong>Station areas</strong>
+          <span>Glowing station areas appear from zoom 11, with last, current and next trains in the popup. Station search still works when hidden.</span>
         </div>
         <label class="switch">
           <input type="checkbox" id="mapStationsToggle" checked>
@@ -246,7 +246,7 @@
       <div class="setting-row">
         <div class="setting-label">
           <strong>Level crossings</strong>
-          <span>Road and pedestrian crossings from OpenStreetMap and Transport for NSW.</span>
+          <span>Road and pedestrian crossings from OpenStreetMap and Transport for NSW. Related crossings are grouped into glowing red areas with one combined popup.</span>
         </div>
         <label class="switch">
           <input type="checkbox" id="mapCrossingsToggle" checked>
@@ -320,9 +320,21 @@
     <section class="settings-card" aria-labelledby="changelogTitle">
       <div class="settings-card-head">
         <h2 id="changelogTitle">Changelog</h2>
-        <span class="settings-card-note">Latest: v0.9.4-alpha</span>
+        <span class="settings-card-note">Latest: v0.9.5-alpha</span>
       </div>
       <div class="changelog">
+        <div class="changelog-entry">
+          <div class="changelog-entry-head">
+            <strong class="changelog-version">0.9.5-alpha</strong>
+            <span class="changelog-date">22 December 2026</span>
+          </div>
+          <ul>
+            <li>Stations now appear as glowing amber map areas instead of point markers, sized to the station and its connecting lines.</li>
+            <li>Clicking a station area opens a popup with the last train that passed, the train currently at the platform and the next train due, plus a More information button that opens the station panel.</li>
+            <li>Related road and pedestrian level crossings are grouped into glowing red areas with one combined popup listing every crossing, OSM ID, View/Edit link and tag.</li>
+            <li>New <code>/api/stations/&lt;id&gt;/summary</code> endpoint supplies the last, current and next train for station popups.</li>
+          </ul>
+        </div>
         <div class="changelog-entry">
           <div class="changelog-entry-head">
             <strong class="changelog-version">0.9.4-alpha</strong>
@@ -478,7 +490,7 @@
         <h2 id="aboutTitle">About</h2>
       </div>
       <div class="about-grid">
-        <div><span>Version</span><strong id="aboutVersion">v0.9.4-alpha</strong></div>
+        <div><span>Version</span><strong id="aboutVersion">v0.9.5-alpha</strong></div>
         <div><span>Visitors</span><strong id="aboutVisitors">—</strong></div>
         <div><span>Project</span><a href="https://github.com/tx-bers/OpenRailsNSW" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div>
         <div><span>API docs</span><a href="https://github.com/tx-bers/OpenRailsNSW/blob/main/API.md" target="_blank" rel="noopener noreferrer">API.md ↗</a></div>

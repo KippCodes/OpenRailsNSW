@@ -1,6 +1,6 @@
 # 🚆 OpenRailsNSW
 
-[![Version](https://img.shields.io/badge/version-0.9.4--alpha-orange?style=flat-square)](https://github.com/tx-bers/OpenRailsNSW)
+[![Version](https://img.shields.io/badge/version-0.9.5--alpha-orange?style=flat-square)](https://github.com/tx-bers/OpenRailsNSW)
 [![Status](https://img.shields.io/badge/status-alpha-orange?style=flat-square)](#project-status)
 [![GitHub stars](https://img.shields.io/github/stars/tx-bers/OpenRailsNSW?style=flat-square&logo=github)](https://github.com/tx-bers/OpenRailsNSW/stargazers)
 [![Forks](https://img.shields.io/github/forks/tx-bers/OpenRailsNSW?style=flat-square&logo=github)](https://github.com/tx-bers/OpenRailsNSW/forks)
@@ -21,12 +21,13 @@ OpenRailsNSW is a web-based railway tracking platform that displays live Sydney 
 
 - Live Sydney Trains vehicle positions
 - OpenStreetMap Carto background with an independently toggleable OpenRailwayMap overlay, NSW DCS satellite imagery or custom XYZ tiles, plus Infrastructure, Operator and Line colours map modes
+- Grouped level-crossing regions with combined OSM ID, View/Edit link and tag popups
 - Vehicle information and tracking
 - Train set and carriage information where available
 - Multi-select fleet filter with live running counts
 - Station pages: upcoming trains with delays and platforms, service alerts, platforms, accessibility, lines and OpenStreetMap metadata with photos, references and Wikidata/Wikipedia links
 - Rare-train spotting: Empty, rare, heritage, scrap transfers and more show on the map and upcoming platforms
-- Station search and map markers
+- Station search and glowing station areas, with last, current and next train popups and a More information action
 - Train tracking with the scheduled route line, origin and destination
 - Age-coloured last-report times with optional AI approximations
 - Heritage and rare-event ticker with AI-summarised popups and source links
@@ -44,7 +45,7 @@ support? want to help? come to our discord: https://discord.gg/NsRDu8BF
 
 ## Project status
 
-**Alpha 0.9.4** - early but usable. The live map, station pages, alerts and
+**Alpha 0.9.5** - early but usable. The live map, station pages, alerts and
 rare-train spotting all work. Track a train to draw its scheduled route, see how
 fresh its last report is, and ask your own AI provider for an approximation when
 it goes quiet. Heritage and rare-event banners with AI summaries are included,
@@ -54,8 +55,11 @@ alpha.
 
 ## Changelog
 
-Latest release: **0.9.4-alpha** (21 December 2026)
+Latest release: **0.9.5-alpha** (22 December 2026)
 
+- Stations appear as glowing amber map areas instead of point markers, with last, current and next train popups and a More information button that opens the station panel
+- Related level crossings are grouped into glowing red areas with a scrollable combined popup listing every crossing, OSM ID, View/Edit link and tag
+- New `GET /api/stations/<station_id>/summary` endpoint for station area popups
 - Restored the OSM Carto background behind the OpenRailwayMap overlay, with separate base and overlay panes
 - Map settings for OSM Carto and OpenRailwayMap switches, NSW DCS satellite imagery (SIX Maps) or a custom XYZ tile URL, and live train, station, maintenance-centre and level-crossing layers
 - Map backgrounds and layer choices saved per device in `orails.mapSettings`, migrating legacy maintenance-centre and level-crossing preferences
@@ -181,6 +185,7 @@ OpenRailsNSW provides several endpoints:
 | `/api/stations` | List of stations |
 | `/api/stations/<id>` | Station info, upcoming trains and alerts |
 | `/api/stations/<id>/osm` | OpenStreetMap / OpenRailwayMap metadata, references and photo for a station |
+| `/api/stations/<id>/summary` | Last, current and next train at a station for the map station-area popup |
 | `/api/stats` | Website visitors, views and today's totals |
 | `/api/infrastructure` | Maintenance-centre polygons and level crossings |
 | `/api/map/lines` | Simplified route geometry grouped by line and operator |

@@ -280,9 +280,9 @@
 
   [
     ['mapTrainsToggle', 'trains', 'Live train positions'],
-    ['mapStationsToggle', 'stations', 'Station markers'],
+    ['mapStationsToggle', 'stations', 'Station areas'],
     ['mapMaintenanceToggle', 'maintenance', 'Maintenance centres'],
-    ['mapCrossingsToggle', 'crossings', 'Level crossings']
+    ['mapCrossingsToggle', 'crossings', 'Level crossings & groups']
   ].forEach(([id, key, label]) => {
     $(id).addEventListener('change', (event) => {
       saveMapSettings(
@@ -460,7 +460,7 @@
     .then((response) => response.ok ? response.json() : null)
     .then((data) => {
       if (!data) return;
-      $('aboutVersion').textContent = 'v' + (data.version || '0.9.4-alpha');
+      $('aboutVersion').textContent = 'v' + (data.version || '0.9.5-alpha');
       const visitors = Number(data.visitors || 0);
       $('aboutVisitors').textContent = visitors.toLocaleString() + ' ' + (visitors === 1 ? 'visitor' : 'visitors');
     })

@@ -478,10 +478,10 @@ function popupHtml(v) {
   `;
 }
 
-function popupOptions() {
+function popupOptions(maxWidth) {
   const mobile = window.matchMedia('(max-width: 760px)').matches;
   return {
-    maxWidth: Math.min(286, window.innerWidth - 52),
+    maxWidth: Math.min(maxWidth || 286, window.innerWidth - 52),
     autoPan: true,
     keepInView: true,
     // Keep popups clear of the search bar / map mode bar at the top and the
@@ -542,6 +542,8 @@ const INFRA_STORAGE_KEY = 'orails.layers';
 const INFRA_CROSSING_MIN_ZOOM = 8;
 const INFRA_MAINT_COLOUR = '#ffb020';
 const INFRA_CROSSING_COLOUR = '#37d7ff';
+const INFRA_CROSSING_GROUP_COLOUR = '#ff5a5f';
+const INFRA_CROSSING_GROUP_METERS = 120;
 const infraState = {
   loaded: false,
   prefs: { maintenance: true, crossings: true },
@@ -709,6 +711,152 @@ function infraCrossingPopup(props) {
   `;
 }
 
+function infraDistanceMeters(a, b) {
+  const lat = ((a[0] + b[0]) / 2) * Math.PI / 180;
+  const dx = (b[1] - a[1]) * 111320 * Math.cos(lat);
+  const dy = (b[0] - a[0]) * 110540;
+  return Math.hypot(dx, dy);
+}
+
+// Group related level crossings (a road crossing plus the pedestrian crossings
+// on each side, or several crossings inside one rail yard) into one region.
+function groupCrossingFeatures(features, threshold = INFRA_CROSSING_GROUP_METERS) {
+  const points = [];
+  features.forEach(feature => {
+    const geometry = feature && feature.geometry;
+    if (!geometry || geometry.type !== 'Point') return;
+    const coordinates = geometry.coordinates || [];
+    const lon = Number(coordinates[0]);
+    const lat = Number(coordinates[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    points.push({ feature, coord: [lat, lon], props: feature.properties || {} });
+  });
+
+  const parent = points.map((_, index) => index);
+  const find = index => {
+    while (parent[index] !== index) {
+      parent[index] = parent[parent[index]];
+      index = parent[index];
+    }
+    return index;
+  };
+  const union = (a, b) => {
+    const rootA = find(a);
+    const rootB = find(b);
+    if (rootA !== rootB) parent[rootB] = rootA;
+  };
+
+  for (let i = 0; i < points.length; i++) {
+    for (let j = i + 1; j < points.length; j++) {
+      if (infraDistanceMeters(points[i].coord, points[j].coord) <= threshold) {
+        union(i, j);
+      }
+    }
+  }
+
+  const buckets = new Map();
+  points.forEach((point, index) => {
+    const root = find(index);
+    if (!buckets.has(root)) buckets.set(root, []);
+    buckets.get(root).push(point);
+  });
+
+  return Array.from(buckets.values()).map(members => {
+    const lat = members.reduce((sum, member) => sum + member.coord[0], 0) / members.length;
+    const lon = members.reduce((sum, member) => sum + member.coord[1], 0) / members.length;
+    const center = [lat, lon];
+    const spread = members.reduce(
+      (max, member) => Math.max(max, infraDistanceMeters(center, member.coord)),
+      0
+    );
+    const lines = [];
+    members.forEach(member => {
+      const line = infraText(member.props.line) || infraText(member.props.name);
+      if (line && !lines.includes(line)) lines.push(line);
+    });
+    const roadCount = members.filter(member => member.props.kind !== 'pedestrian').length;
+    return {
+      members,
+      center,
+      radius: Math.max(52, Math.min(150, spread + 44)),
+      lines,
+      roadCount,
+      pedestrianCount: members.length - roadCount
+    };
+  }).sort((a, b) => b.members.length - a.members.length);
+}
+
+function infraCircleRing(center, radius, points = 40) {
+  const dLat = radius / 110540;
+  const dLon = radius / (111320 * Math.cos(center[0] * Math.PI / 180));
+  const ring = [];
+  for (let i = 0; i < points; i++) {
+    const angle = (i / points) * Math.PI * 2;
+    ring.push([
+      center[0] + Math.sin(angle) * dLat,
+      center[1] + Math.cos(angle) * dLon
+    ]);
+  }
+  return ring;
+}
+
+function infraCrossingGroupTitle(group) {
+  const count = `${group.members.length} crossings`;
+  const line = group.lines[0];
+  return line ? `${count} · ${line}` : count;
+}
+
+function infraCrossingGroupPopup(group) {
+  const count = group.members.length;
+  const summary = `${group.roadCount} road · ${group.pedestrianCount} pedestrian`;
+  const members = group.members.slice().sort((a, b) => {
+    const pedestrianRank = (a.props.kind === 'pedestrian' ? 1 : 0) - (b.props.kind === 'pedestrian' ? 1 : 0);
+    if (pedestrianRank) return pedestrianRank;
+    return infraCrossingTitle(a.props).localeCompare(infraCrossingTitle(b.props));
+  });
+
+  const cards = members.map(({ props }, index) => {
+    const kindLabel = props.kind === 'pedestrian' ? 'Pedestrian crossing' : 'Road level crossing';
+    const osm = infraOsmDetails(props);
+    const facts = [
+      infraFact('Line', props.line),
+      infraFact('Operator', props.operator),
+      infraFact('Protection', props.protection),
+      infraFact('Access', props.access),
+      infraFact('Inventory ref', props.inventory_ref),
+      infraFact('TfNSW no.', props.tfnsw_number),
+      infraFact('OSM ID', osm.id)
+    ].join('');
+    const tags = infraTagsHtml(props);
+    const source = props.source === 'osm+tfnsw'
+      ? 'OpenStreetMap + Transport for NSW'
+      : props.source === 'tfnsw'
+        ? 'Transport for NSW Open Data'
+        : 'OpenStreetMap';
+    return `
+      <article class="popup-crossing-card">
+        <div class="popup-crossing-head">
+          <span class="popup-kind ${props.kind === 'pedestrian' ? 'kind-crossing ped' : 'kind-crossing'}">${esc(kindLabel)}</span>
+          <span class="popup-crossing-index">#${index + 1}</span>
+        </div>
+        <div class="popup-crossing-title">${esc(infraCrossingTitle(props))}</div>
+        ${facts ? `<div class="popup-facts">${facts}</div>` : ''}
+        ${tags}
+        <div class="popup-muted">Source: ${esc(source)}</div>
+        ${osm.links ? `<div class="popup-infra-links">${osm.links}</div>` : ''}
+      </article>`;
+  }).join('');
+
+  return `
+    <div class="popup-crossing-group">
+      <span class="popup-kind kind-crossing-group">Crossing group</span>
+      <div class="popup-title">${esc(count)} related level crossings</div>
+      <div class="popup-muted">${esc(summary)}${group.lines.length ? ` · ${esc(group.lines.slice(0, 3).join(', '))}` : ''}</div>
+      <div class="popup-crossing-list">${cards}</div>
+      <div class="popup-muted popup-crossing-foot">Scrolling list · tap any OSM link to view or edit</div>
+    </div>`;
+}
+
 function applyInfrastructureLayers() {
   const maintenance = infraState.layers.maintenance;
   const crossings = infraState.layers.crossings;
@@ -773,35 +921,59 @@ function renderInfrastructure(data) {
     }
   );
 
-  const crossingRenderer = L.canvas({ pane: 'crossingPane', padding: 0.5 });
-  infraState.layers.crossings = L.geoJSON(
-    { type: 'FeatureCollection', features: crossingFeatures },
-    {
-      pointToLayer(feature, latlng) {
-        const pedestrian = feature.properties && feature.properties.kind === 'pedestrian';
-        return L.circleMarker(latlng, {
-          renderer: crossingRenderer,
-          radius: pedestrian ? 3.2 : 4.4,
-          color: '#062732',
-          weight: 1.2,
-          opacity: 0.95,
-          fillColor: INFRA_CROSSING_COLOUR,
-          fillOpacity: 0.95,
-          bubblingMouseEvents: false
-        });
-      },
-      onEachFeature(feature, layer) {
-        const props = feature.properties || {};
-        layer.bindTooltip(esc(infraCrossingTitle(props)), {
-          direction: 'top',
-          offset: [0, -3],
-          className: 'infra-tooltip tip-crossing',
-          opacity: 1
-        });
-        layer.bindPopup(() => infraCrossingPopup(props), popupOptions());
-      }
+  const crossingRenderer = L.svg({ pane: 'crossingPane' });
+  const crossingLayer = L.layerGroup();
+  const crossingGroups = groupCrossingFeatures(crossingFeatures, INFRA_CROSSING_GROUP_METERS);
+
+  crossingGroups.forEach(group => {
+    if (group.members.length === 1) {
+      const { coord, props } = group.members[0];
+      const pedestrian = props.kind === 'pedestrian';
+      const marker = L.circleMarker(coord, {
+        renderer: crossingRenderer,
+        radius: pedestrian ? 3.4 : 4.6,
+        color: '#062732',
+        weight: 1.2,
+        opacity: 0.95,
+        fillColor: INFRA_CROSSING_COLOUR,
+        fillOpacity: 0.95,
+        className: 'crossing-dot',
+        bubblingMouseEvents: false
+      });
+      marker.bindTooltip(esc(infraCrossingTitle(props)), {
+        direction: 'top',
+        offset: [0, -3],
+        className: 'infra-tooltip tip-crossing',
+        opacity: 1
+      });
+      marker.bindPopup(() => infraCrossingPopup(props), popupOptions());
+      crossingLayer.addLayer(marker);
+      return;
     }
-  );
+
+    const region = L.polygon(infraCircleRing(group.center, group.radius), {
+      renderer: crossingRenderer,
+      interactive: true,
+      bubblingMouseEvents: false,
+      className: 'crossing-region',
+      color: INFRA_CROSSING_GROUP_COLOUR,
+      weight: 2.2,
+      opacity: 0.95,
+      fillColor: INFRA_CROSSING_GROUP_COLOUR,
+      fillOpacity: 0.16
+    });
+    const title = infraCrossingGroupTitle(group);
+    region.bindTooltip(esc(title), {
+      direction: 'top',
+      offset: [0, -4],
+      className: 'infra-tooltip tip-crossing-group',
+      opacity: 1,
+      sticky: true
+    });
+    region.bindPopup(() => infraCrossingGroupPopup(group), popupOptions(330));
+    crossingLayer.addLayer(region);
+  });
+  infraState.layers.crossings = crossingLayer;
 
   infraState.loaded = true;
 
@@ -813,7 +985,7 @@ function renderInfrastructure(data) {
   const roadCount = crossingFeatures.filter(f => (f.properties || {}).kind !== 'pedestrian').length;
   const pedestrianCount = crossingFeatures.length - roadCount;
   if (crossingsCount) {
-    crossingsCount.title = `${roadCount} road · ${pedestrianCount} pedestrian`;
+    crossingsCount.title = `${roadCount} road · ${pedestrianCount} pedestrian · ${crossingGroups.length} mapped crossing areas`;
   }
 
   const hint = $('layersHint');
@@ -1206,17 +1378,19 @@ const MAP_ABOUT_CONTENT = {
     <p class="map-about-lead">Live train tracking across the Sydney rail network with OpenStreetMap and OpenRailwayMap backgrounds.</p>
     <p>The default background is OpenStreetMap Carto, with OpenRailwayMap railway tiles overlaid in
        a separate pane. Map settings can hide either layer, switch the background to NSW DCS
-       satellite imagery (SIX Maps) or custom XYZ tiles, and toggle live trains, station markers,
+       satellite imagery (SIX Maps) or custom XYZ tiles, and toggle live trains, station areas,
        maintenance centres and level crossings. Infrastructure presets switch between standard,
        max speed, signals, electrification and gauge views.</p>
-    <p>Operator and Line colours views add simplified route geometry on top of a muted
-       background, colouring lines and live trains by operator or by line colour. Station details
-       and railway-yard / level-crossing popups include OpenStreetMap IDs, links and tags.</p>
+    <p>Stations glow as amber areas: click one to see the last train that passed, any train at
+       the platform and the next train due, then open the full station panel. Related level
+       crossings glow as red group areas with a combined OSM popup. Operator and Line colours
+       views add simplified route geometry on top of a muted background, colouring lines and
+       live trains by operator or by line colour.</p>
     <div class="map-about-grid">
       <div><span>Live positions</span><strong>Transport for NSW GTFS Realtime</strong></div>
       <div><span>Base map</span><strong>OSM Carto · OpenRailwayMap · NSW DCS</strong></div>
       <div><span>Station metadata</span><strong>OpenStreetMap · Wikipedia · Wikidata</strong></div>
-      <div><span>Version</span><strong>0.9.4-alpha</strong></div>
+      <div><span>Version</span><strong>0.9.5-alpha</strong></div>
     </div>
     <div class="map-about-links">
       <a href="/timetable">Network timetable ↗</a>
@@ -1228,6 +1402,15 @@ const MAP_ABOUT_CONTENT = {
   news: `
     <h2 id="mapAboutHeading">News</h2>
     <div class="map-about-news">
+      <article class="map-about-news-item">
+        <span class="map-about-version">v0.9.5-alpha</span>
+        <strong>Glowing station areas &amp; crossing groups</strong>
+        <p>Stations are now glowing amber map areas instead of pins. Click an area for the last
+           train that passed, the train at the platform and the next train due, with a More
+           information button for the station panel. Related road and pedestrian level crossings
+           are grouped into glowing red areas with one combined popup showing every OSM ID, link
+           and tag.</p>
+      </article>
       <article class="map-about-news-item">
         <span class="map-about-version">v0.9.4-alpha</span>
         <strong>Map backgrounds &amp; settings</strong>
@@ -2077,7 +2260,7 @@ async function loadStats() {
     const visitors = Number(stats.visitors || 0);
     const label = visitors === 1 ? 'visitor' : 'visitors';
     $('siteStats').textContent =
-      `v${stats.version || '0.9.4-alpha'} · ${visitors.toLocaleString()} ${label}`;
+      `v${stats.version || '0.9.5-alpha'} · ${visitors.toLocaleString()} ${label}`;
   } catch (err) {
     // Stats are optional; keep the static version label on failure.
   }

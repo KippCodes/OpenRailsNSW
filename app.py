@@ -55,7 +55,7 @@ ALERT_REFRESH_SECONDS = max(30, int(os.getenv("ALERT_REFRESH_SECONDS", "60")))
 STATIC_RETRY_SECONDS = 300
 UPCOMING_ALERT_WINDOW = 72 * 3600
 
-APP_VERSION = "0.9.4-alpha"
+APP_VERSION = "0.9.5-alpha"
 BASE_DIR = Path(__file__).resolve().parent
 ANALYTICS_DB = Path(os.getenv("ANALYTICS_DB", BASE_DIR / "data" / "analytics.db"))
 INFRASTRUCTURE_FILE = BASE_DIR / "static" / "infrastructure.json"
@@ -1624,13 +1624,14 @@ def build_arrivals_index():
     for items in by_station.values():
         items.sort(key=lambda item: item["time"])
 
-    return dict(by_station), build_passing_index(trip_offsets, now)
+    return dict(by_station), build_passing_index(trip_offsets, now), trip_offsets
 
 
 _arrivals_state = {
     "fetched_at": 0,
     "by_station": {},
     "passing_by_station": {},
+    "trip_offsets": {},
     "error": None,
     "updated_at": None,
 }
@@ -1648,9 +1649,10 @@ def get_arrivals_state():
         # Stamp first so a failing feed is not hammered on every request.
         _arrivals_state["fetched_at"] = time.time()
         try:
-            index, passing = build_arrivals_index()
+            index, passing, offsets = build_arrivals_index()
             _arrivals_state["by_station"] = index
             _arrivals_state["passing_by_station"] = passing
+            _arrivals_state["trip_offsets"] = offsets
             _arrivals_state["error"] = None
             _arrivals_state["updated_at"] = int(time.time())
         except Exception as exc:
@@ -1658,6 +1660,120 @@ def get_arrivals_state():
             _arrivals_state["error"] = f"Trip updates unavailable: {exc}"
 
     return _arrivals_state
+
+
+STATION_CURRENT_WINDOW_SECONDS = 75
+STATION_LAST_GAP_SECONDS = 45
+
+
+def _station_movement_item(trip_id, offset, vehicle_id, point, points, now):
+    """Compact live movement payload for the station popup."""
+    trip_info = trip_lookup.get(trip_id, {})
+    route_id = trip_info.get("route_id")
+    route_info = route_lookup.get(route_id, {})
+    category = trip_info.get("vehicle_category_id")
+    details = get_train_details(category)
+    headsign = (trip_info.get("trip_headsign") or "").strip()
+    origin = points[0]["name"] if points else None
+    terminus = points[-1]["name"] if points else None
+    destination = (
+        terminus
+        if (not headsign or headsign.lower() in SPECIAL_HEADSIGNS)
+        else headsign
+    )
+    when = int(point["time"])
+    return {
+        "trip_id": trip_id,
+        "vehicle_id": vehicle_id,
+        "route_id": route_id,
+        "route_name": (
+            route_info.get("route_short_name")
+            or route_info.get("route_long_name")
+            or route_id
+        ),
+        "route_color": _hex_colour(route_info.get("route_color")),
+        "route_text_color": _hex_colour(route_info.get("route_text_color")),
+        "destination": destination,
+        "origin": origin,
+        "terminus": terminus,
+        "platform": point.get("platform"),
+        "time": when,
+        "due_seconds": when - now,
+        "delay_seconds": offset,
+        "vehicle_category_id": category,
+        "category_name": _category_name(category),
+        "set_name": details["set_name"],
+        "carriages": details["carriages"],
+        "service_type": _service_type(trip_info),
+    }
+
+
+def build_station_movements(station_id, now):
+    """Last, current and next train movements for a station.
+
+    Built from every active trip's live offset and full timetable so trains
+    that have just left the station still count as the last train even when
+    the realtime feed no longer lists that stop.
+    """
+    offsets = _arrivals_state.get("trip_offsets") or {}
+    entries = []
+    for trip_id, (offset, vehicle_id) in offsets.items():
+        schedule = trip_schedules.get(trip_id)
+        if not schedule:
+            continue
+        stop_ids, _arrivals, _departures, _flags = _schedule_parts(schedule)
+        if not any(
+            stop_to_station.get(stop_id) == station_id for stop_id in stop_ids
+        ):
+            continue
+        points = _trip_calling_points(trip_id, now, offset)
+        candidates = [
+            point for point in points
+            if point.get("station_id") == station_id and point.get("time") is not None
+        ]
+        if not candidates:
+            continue
+        point = min(candidates, key=lambda item: abs(item["time"] - now))
+        entries.append((trip_id, offset, vehicle_id, point, points))
+
+    if not entries:
+        return {"last": None, "current": None, "next": None}
+
+    def payload(entry):
+        trip_id, offset, vehicle_id, point, points = entry
+        return _station_movement_item(
+            trip_id, offset, vehicle_id, point, points, now
+        )
+
+    current_entries = [
+        entry for entry in entries
+        if abs(entry[3]["time"] - now) <= STATION_CURRENT_WINDOW_SECONDS
+    ]
+    last_entries = [
+        entry for entry in entries
+        if entry[3]["time"] < now - STATION_LAST_GAP_SECONDS
+    ]
+    next_entries = [
+        entry for entry in entries
+        if entry[3]["time"] > now + STATION_CURRENT_WINDOW_SECONDS
+    ]
+    current_entry = (
+        min(current_entries, key=lambda entry: abs(entry[3]["time"] - now))
+        if current_entries else None
+    )
+    last_entry = (
+        max(last_entries, key=lambda entry: entry[3]["time"])
+        if last_entries else None
+    )
+    next_entry = (
+        min(next_entries, key=lambda entry: entry[3]["time"])
+        if next_entries else None
+    )
+    return {
+        "last": payload(last_entry) if last_entry else None,
+        "current": payload(current_entry) if current_entry else None,
+        "next": payload(next_entry) if next_entry else None,
+    }
 
 
 def _translated(text):
@@ -5518,6 +5634,45 @@ def station_detail(station_id):
     })
 
 
+@app.get("/api/stations/<station_id>/summary")
+def station_summary(station_id):
+    """Last, current and next train at a station for the map popup."""
+    unavailable = _stations_unavailable()
+    if unavailable:
+        return unavailable
+
+    station = station_lookup.get(station_id)
+    if station is None:
+        return jsonify({
+            "status": "not_found",
+            "message": f"Unknown station '{station_id}'.",
+        }), 404
+
+    arrivals_state = get_arrivals_state()
+    now = int(time.time())
+    movements = build_station_movements(station_id, now)
+
+    response = jsonify({
+        "station": {
+            "id": station["id"],
+            "name": station["name"],
+            "latitude": station["latitude"],
+            "longitude": station["longitude"],
+        },
+        "lines": [line["short_name"] for line in lines_for_station(station_id)],
+        "last": movements["last"],
+        "current": movements["current"],
+        "next": movements["next"],
+        "realtime": {
+            "server_time": now,
+            "arrivals_error": arrivals_state["error"],
+            "arrivals_updated_at": arrivals_state["updated_at"],
+        },
+    })
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.get("/api/stations/<station_id>/osm")
 def station_osm(station_id):
     """Cached OpenStreetMap / OpenRailwayMap details for a station."""
@@ -5564,6 +5719,7 @@ def api_info():
         "infrastructure_endpoint": "/api/infrastructure",
         "map_lines_endpoint": "/api/map/lines",
         "station_osm_endpoint": "/api/stations/<station_id>/osm",
+        "station_summary_endpoint": "/api/stations/<station_id>/summary",
         "github": "https://github.com/tx-bers/OpenRailsNSW",
 "documentation": {
     "api": "https://github.com/tx-bers/OpenRailsNSW/blob/main/API.md",

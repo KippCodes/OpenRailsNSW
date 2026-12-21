@@ -3,6 +3,33 @@
 All notable changes to **OpenRailsNSW** are recorded here. The project is in alpha, so
 versions use the `0.x.y-alpha` format and may include breaking changes.
 
+## [0.9.5-alpha] - 22 December 2026
+
+### Added
+
+- **Glowing station areas**: stations are now drawn as amber glowing regions covering the
+  station footprint (sized from the station's line and platform counts) instead of point
+  markers, on a dedicated map pane below live trains and above rail lines. Station areas
+  appear from zoom 11 and can be toggled off in Map settings while station search keeps
+  working.
+- **Station area popup**: clicking a station area shows the last train that passed, the train
+  currently at the platform (if any) and the next train due, each with line chip, destination,
+  platform, time, set name and delay, plus a **More information** button that opens the full
+  station panel.
+- **`GET /api/stations/<station_id>/summary`**: lightweight no-cache endpoint that builds the
+  last/current/next movements from active trip offsets and full timetable calling points, so
+  past trains survive stops dropped from the realtime feed.
+- **Grouped level crossings**: crossings within 120 m are clustered client-side into glowing
+  red group regions; clicking one opens a scrollable combined popup listing every related
+  crossing with its kind, title, line, operator, protection, access, OSM ID, View/Edit links
+  and tags. Isolated crossings stay as small cyan markers with the existing popup.
+
+### Changed
+
+- Station markers, the stations layer and its Map settings description now refer to station
+  areas; the legend lists Station area and Crossing group entries.
+- Map About/News dialog and settings changelog describe the new region behaviour.
+
 ## [0.9.4-alpha] - 21 December 2026
 
 ### Added

@@ -7,8 +7,16 @@
   const mapSettings = window.ORailsMapSettings ? window.ORailsMapSettings.read() : {};
   const STATIONS_ENABLED = mapSettings.stations !== false;
 
+  // ---------- glowing station areas ----------
+
+  const STATION_BASE_RADIUS_M = 118;
+  const STATION_MAX_RADIUS_M = 250;
+  const STATION_RING_POINTS = 44;
   const stationLayer = L.layerGroup();
-  const stationMarkers = new Map();
+  const stationRegions = new Map();
+  let stationRenderer = null;
+  let stationPaneReady = false;
+  let popupSeq = 0;
   let stations = [];
   let openId = null;
   let activeTab = 'trains';
@@ -76,41 +84,240 @@
     toastTimer = setTimeout(() => toast.classList.remove('show'), 3500);
   }
 
-  // ---------- station markers and search ----------
+  // ---------- station areas and search ----------
 
-  function markerStyle(selected) {
+  function ensureStationPane() {
+    if (stationPaneReady) return;
+    if (!map.getPane('stationPane')) {
+      map.createPane('stationPane');
+      map.getPane('stationPane').style.zIndex = 390;
+    }
+    stationRenderer = L.svg({ pane: 'stationPane' });
+    stationPaneReady = true;
+  }
+
+  function stationSeed(id) {
+    return String(id).split('').reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 360;
+  }
+
+  function stationRadius(station) {
+    const lineCount = (station.lines || []).length;
+    const platformCount = (station.platforms || []).length;
+    return Math.min(
+      STATION_MAX_RADIUS_M,
+      Math.max(120, STATION_BASE_RADIUS_M + lineCount * 13 + platformCount * 9)
+    );
+  }
+
+  // A softly irregular ring in metres, deterministic per station so redraws match.
+  function stationRing(station, radius) {
+    const lat = Number(station.latitude);
+    const lon = Number(station.longitude);
+    const dLat = radius / 110540;
+    const dLon = radius / (111320 * Math.cos(lat * Math.PI / 180));
+    const seed = stationSeed(station.id) * Math.PI / 180;
+    const ring = [];
+    for (let i = 0; i < STATION_RING_POINTS; i++) {
+      const angle = (i / STATION_RING_POINTS) * Math.PI * 2;
+      const wobble = 1 +
+        0.055 * Math.sin(angle * 3 + seed) +
+        0.035 * Math.cos(angle * 5 + seed * 2) +
+        0.02 * Math.sin(angle * 7 - seed);
+      ring.push([
+        lat + Math.sin(angle) * dLat * wobble,
+        lon + Math.cos(angle) * dLon * wobble
+      ]);
+    }
+    return ring;
+  }
+
+  function areaStyle(selected) {
     return selected
-      ? { radius: 8, color: '#17210a', weight: 3, fillColor: '#d8f36a', fillOpacity: 1 }
-      : { radius: 5, color: '#ffffff', weight: 2, fillColor: '#2f7fd1', fillOpacity: 1 };
+      ? { color: '#ffe29a', weight: 3.2, opacity: 1, fillColor: '#ffc24d', fillOpacity: 0.3 }
+      : { color: '#ffb020', weight: 2.2, opacity: 0.95, fillColor: '#ffb020', fillOpacity: 0.15 };
   }
 
   function syncStationLayer() {
     const show = STATIONS_ENABLED && map.getZoom() >= MIN_MARKER_ZOOM;
     if (show && !map.hasLayer(stationLayer)) stationLayer.addTo(map);
     if (!show && map.hasLayer(stationLayer)) map.removeLayer(stationLayer);
+    const legendStations = $('legendStations');
+    if (legendStations) legendStations.hidden = !STATIONS_ENABLED;
   }
 
-  function buildMarkers() {
+  function buildAreas() {
+    ensureStationPane();
     stationLayer.clearLayers();
-    stationMarkers.clear();
+    stationRegions.clear();
 
     stations.forEach(s => {
-      const marker = L.circleMarker([s.latitude, s.longitude], markerStyle(s.id === openId))
-        .bindTooltip(s.name, { direction: 'top', offset: [0, -6] });
-      marker.on('click', () => openStation(s.id));
-      stationLayer.addLayer(marker);
-      stationMarkers.set(s.id, marker);
+      const selected = s.id === openId;
+      const layer = L.polygon(stationRing(s, stationRadius(s)), Object.assign({
+        renderer: stationRenderer,
+        interactive: true,
+        bubblingMouseEvents: false,
+        className: `station-area${selected ? ' is-selected' : ''}`
+      }, areaStyle(selected)));
+
+      layer.bindTooltip(esc(s.name), {
+        direction: 'top',
+        offset: [0, -4],
+        className: 'infra-tooltip tip-station',
+        opacity: 1,
+        sticky: true
+      });
+      layer.on('click', event => {
+        L.DomEvent.stopPropagation(event);
+        openStationPopup(s, event.latlng || layer.getCenter());
+      });
+
+      stationLayer.addLayer(layer);
+      stationRegions.set(s.id, { layer, station: s });
     });
 
     syncStationLayer();
   }
 
   function highlightSelected() {
-    stationMarkers.forEach((marker, id) => {
-      marker.setStyle(markerStyle(id === openId));
-      if (id === openId) marker.bringToFront();
+    stationRegions.forEach(({ layer }, id) => {
+      const selected = id === openId;
+      layer.setStyle(areaStyle(selected));
+      const el = typeof layer.getElement === 'function' ? layer.getElement() : null;
+      if (el) el.classList.toggle('is-selected', selected);
+      if (selected) layer.bringToFront();
     });
   }
+
+  // ---------- station popup (last / current / next train) ----------
+
+  function stationPopupLineChip(movement) {
+    return chip(movement.route_name, movement.route_color, movement.route_text_color);
+  }
+
+  function movementClock(movement, kind) {
+    const when = Number(movement.time);
+    if (!Number.isFinite(when)) return '';
+    if (kind === 'current') return `At ${clock(when)}`;
+    return clock(when);
+  }
+
+  function movementRelative(movement, kind, now) {
+    const when = Number(movement.time);
+    if (!Number.isFinite(when)) return '';
+    const diff = when - now;
+    if (kind === 'last') {
+      const mins = Math.max(1, Math.round(Math.abs(diff) / 60));
+      return mins < 60 ? `${mins} min ago` : `${Math.floor(mins / 60)}h ${mins % 60}m ago`;
+    }
+    if (kind === 'current') {
+      const mins = Math.round(Math.abs(diff) / 60);
+      return mins <= 1 ? 'At the platform' : `${mins} min at platform`;
+    }
+    return diff <= 30 ? 'Due now' : `in ${due(diff)}`;
+  }
+
+  function movementRow(label, movement, kind, now) {
+    if (!movement) {
+      const emptyText = kind === 'last'
+        ? 'No recent train found.'
+        : kind === 'current'
+          ? 'No train at the platform right now.'
+          : 'No upcoming train in the live feed.';
+      return `
+        <div class="sp-move sp-move-${kind} is-empty">
+          <div class="sp-move-top">
+            <span class="sp-move-label">${esc(label)}</span>
+          </div>
+          <div class="sp-move-empty">${esc(emptyText)}</div>
+        </div>`;
+    }
+
+    const delay = delayInfo(movement.delay_seconds);
+    const meta = [
+      movementClock(movement, kind),
+      movement.platform ? `Plat ${esc(movement.platform)}` : null,
+      movement.set_name && movement.set_name !== 'Unknown' ? esc(movement.set_name) : null
+    ].filter(Boolean).join(' · ');
+    const showDelay = kind !== 'last' && movement.delay_seconds != null && Math.abs(movement.delay_seconds) >= 60;
+
+    return `
+      <div class="sp-move sp-move-${kind}">
+        <div class="sp-move-top">
+          <span class="sp-move-label">${esc(label)}</span>
+          <span class="sp-move-when">${esc(movementRelative(movement, kind, now))}</span>
+        </div>
+        <div class="sp-move-main">
+          ${stationPopupLineChip(movement)}
+          <span class="sp-move-dest">${esc(movement.destination || movement.terminus || 'Unknown destination')}</span>
+        </div>
+        <div class="sp-move-meta">
+          <span>${meta}</span>
+          ${showDelay ? `<span class="st-delay ${delay.cls}">${esc(delay.text)}</span>` : ''}
+        </div>
+      </div>`;
+  }
+
+  function stationPopupHtml(station, data, status, errorMessage) {
+    const lines = data && data.lines && data.lines.length
+      ? data.lines
+      : (station.lines || []).slice(0, 8);
+    const lineText = lines.length
+      ? `${lines.length}${(station.lines || []).length > lines.length ? '+' : ''} lines`
+      : '';
+    const body = status === 'loading'
+      ? '<div class="sp-state">Looking up recent and upcoming trains…</div>'
+      : status === 'error'
+        ? `<div class="sp-state error">${esc(errorMessage || 'Live train information is unavailable.')}</div>`
+        : (() => {
+            const now = Number((data && data.realtime && data.realtime.server_time) || Math.floor(Date.now() / 1000));
+            return movementRow('Last train', data.last, 'last', now) +
+              movementRow('At the station', data.current, 'current', now) +
+              movementRow('Next train', data.next, 'next', now);
+          })();
+
+    return `
+      <div class="popup-station">
+        <span class="popup-kind kind-station">Station area</span>
+        <div class="popup-title">${esc(station.name)}</div>
+        ${lineText ? `<div class="popup-muted">${esc(lineText)}</div>` : ''}
+        <div class="sp-moves">${body}</div>
+        <button type="button" class="popup-track popup-station-more" data-station-more="${esc(station.id)}">More information</button>
+      </div>`;
+  }
+
+  function openStationPopup(station, latlng) {
+    const seq = ++popupSeq;
+    const popup = L.popup(popupOptions(300))
+      .setLatLng(latlng)
+      .setContent(stationPopupHtml(station, null, 'loading'));
+
+    map.openPopup(popup);
+
+    fetch(`/api/stations/${encodeURIComponent(station.id)}/summary`, { cache: 'no-store' })
+      .then(async response => {
+        const payload = await response.json().catch(() => ({}));
+        return { ok: response.ok, status: response.status, payload };
+      })
+      .then(({ ok, status, payload }) => {
+        if (seq !== popupSeq || !map.hasLayer(popup)) return;
+        if (!ok) throw new Error(payload.message || `Server returned ${status}`);
+        popup.setContent(stationPopupHtml(station, payload, 'ok'));
+        popup.update();
+      })
+      .catch(err => {
+        if (seq !== popupSeq || !map.hasLayer(popup)) return;
+        popup.setContent(stationPopupHtml(station, null, 'error', err.message));
+        popup.update();
+      });
+  }
+
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-station-more]');
+    if (!button) return;
+    const id = button.dataset.stationMore;
+    map.closePopup();
+    openStation(id);
+  });
 
   async function loadStations() {
     try {
@@ -121,7 +328,7 @@
       stations = data.stations || [];
       searchInput.placeholder = 'Search stations…';
       searchInput.disabled = false;
-      buildMarkers();
+      buildAreas();
 
       const wanted = new URLSearchParams(location.hash.slice(1)).get('station');
       if (wanted && stations.some(s => s.id === wanted)) openStation(wanted, { pan: true });

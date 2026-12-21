@@ -139,6 +139,31 @@ Each **alert** has: `id`, `header`, `description`, `url`, `cause`, `effect`, `ac
 - `mentioned` - the alert text names the station but has no stop id
 - `line` - the alert applies to a line that stops here
 
+### `GET /api/stations/<station_id>/summary`
+
+Lightweight station overview used by the map's station-area popup. Returns the station
+identity, line names and three movement items (`last`, `current`, `next`), each `null` when no
+matching active trip exists. Movements are computed from every active trip's live offset and
+full static calling pattern, so a train that has only just left still appears as the last
+train even when the realtime arrivals feed has already dropped the stop.
+
+| Field | Description |
+|---|---|
+| station | `id`, `name`, `latitude`, `longitude` |
+| lines | Line short names that stop here, e.g. `["T1", "T9"]` |
+| last | Most recent train whose time at the station was more than 45 seconds ago, or `null` |
+| current | Train within 75 seconds of the station, or `null` |
+| next | First train due more than 75 seconds from now, or `null` |
+| realtime | `server_time`, `arrivals_updated_at` and `arrivals_error` |
+
+Each movement item has: `trip_id`, `vehicle_id`, `route_id`, `route_name`, `route_color`,
+`route_text_color`, `destination`, `origin`, `terminus`, `platform`, `time` (epoch seconds),
+`due_seconds` (relative to `server_time`, negative for the past), `delay_seconds`,
+`vehicle_category_id`, `category_name`, `set_name`, `carriages` and `service_type`.
+
+The response carries `Cache-Control: no-store`. Unknown station ids return `404` with
+`"status": "not_found"`; while the static timetable is loading the endpoint returns `503`.
+
 ### `GET /api/stations/<station_id>/osm`
 
 Returns OpenStreetMap / OpenRailwayMap enrichment for a station. The server first asks
@@ -249,6 +274,12 @@ pedestrian crossings. Light rail/tram tracks, disused, abandoned, proposed and h
 lines are excluded, except where a TfNSW public-road record supplies the crossing. TfNSW
 records are matched to OSM nodes by inventory reference, road and distance; unmatched TfNSW
 records within the bounding box are added.
+
+The map renders related crossings as one region: points within 120 m of each other are
+grouped client-side into glowing red polygons (for example a road crossing with the
+pedestrian crossings on both sides), while isolated crossings remain small cyan markers.
+Clicking a group opens one combined popup listing every crossing with its kind, title, line,
+OSM ID, View/Edit links and tags.
 
 ## Map overlay API
 
@@ -637,8 +668,9 @@ Errors return `ok: false` with a short `message`, and `429` when the client is r
 - Live feed refresh interval: 15 seconds.
 - Vehicle positions come from Transport for NSW.
 - Station arrivals refresh every 20 seconds and alerts every 60 seconds.
+- Station area popups request `GET /api/stations/<station_id>/summary` on demand with no caching.
 - Timetable information comes from static GTFS data, reloaded once a day.
-- Infrastructure layers come from OpenStreetMap and Transport for NSW Open Data, bundled in `static/infrastructure.json` and cached for one hour.
+- Infrastructure layers come from OpenStreetMap and Transport for NSW Open Data, bundled in `static/infrastructure.json` and cached for one hour; crossing groups are computed in the browser.
 
 ## Project
 
