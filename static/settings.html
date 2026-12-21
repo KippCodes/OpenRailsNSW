@@ -153,6 +153,114 @@
       </div>
     </section>
 
+    <section class="settings-card" id="map" aria-labelledby="mapTitle">
+      <div class="settings-card-head">
+        <h2 id="mapTitle">Map</h2>
+        <span class="settings-card-note">Backgrounds and live layers</span>
+      </div>
+      <p class="settings-copy">
+        Choose a background, keep the OpenRailwayMap railway overlay on top, and decide which live
+        layers appear. Changes apply when you return to the map.
+      </p>
+
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>OSM Carto background</strong>
+          <span>Standard OpenStreetMap streets and labels behind the railway overlay.</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="mapOsmToggle" checked>
+          <span class="switch-track" aria-hidden="true"></span>
+        </label>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>OpenRailwayMap overlay</strong>
+          <span>Tracks, signals and railway infrastructure on top of the background.</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="mapOrmToggle" checked>
+          <span class="switch-track" aria-hidden="true"></span>
+        </label>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>Satellite imagery</strong>
+          <span>Switch the background to NSW DCS aerial imagery or your own tiles.</span>
+        </div>
+        <div class="segmented" id="mapSatelliteChoice" role="radiogroup" aria-label="Satellite imagery">
+          <button type="button" data-satellite-choice="off" role="radio" aria-checked="false">Off</button>
+          <button type="button" data-satellite-choice="nsw" role="radio" aria-checked="false">NSW DCS</button>
+          <button type="button" data-satellite-choice="custom" role="radio" aria-checked="false">Custom</button>
+        </div>
+      </div>
+
+      <div class="setting-row" id="mapSatelliteUrlRow" hidden>
+        <div class="setting-label">
+          <strong>Custom satellite tile URL</strong>
+          <span>XYZ template with <code>{z}</code>, <code>{x}</code> and <code>{y}</code>. ArcGIS <code>{z}/{y}/{x}</code> order works too.</span>
+        </div>
+        <div class="map-url-control">
+          <input id="mapSatelliteUrl" class="settings-input setting-control" type="url" spellcheck="false" autocomplete="off">
+          <button id="mapSatelliteReset" class="settings-btn ghost small" type="button">NSW default</button>
+        </div>
+      </div>
+
+      <div class="settings-subhead">Layers</div>
+
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>Live train positions</strong>
+          <span>Run-number markers for active trains. The train list still updates when hidden.</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="mapTrainsToggle" checked>
+          <span class="switch-track" aria-hidden="true"></span>
+        </label>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>Station markers</strong>
+          <span>Station pins appear from zoom 11. Station search still works when hidden.</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="mapStationsToggle" checked>
+          <span class="switch-track" aria-hidden="true"></span>
+        </label>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>Maintenance centres</strong>
+          <span>Glowing rail depots and maintenance yards from OpenStreetMap.</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="mapMaintenanceToggle" checked>
+          <span class="switch-track" aria-hidden="true"></span>
+        </label>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>Level crossings</strong>
+          <span>Road and pedestrian crossings from OpenStreetMap and Transport for NSW.</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="mapCrossingsToggle" checked>
+          <span class="switch-track" aria-hidden="true"></span>
+        </label>
+      </div>
+
+      <p class="settings-hint">
+        Satellite imagery is supplied by NSW Department of Customer Service (SIX Maps). Custom tiles
+        are loaded directly from the URL you enter.
+      </p>
+      <div id="mapResult" class="result-line" hidden></div>
+    </section>
+
     <section class="settings-card" id="ai" aria-labelledby="aiTitle">
       <div class="settings-card-head">
         <h2 id="aiTitle">AI provider</h2>
@@ -212,9 +320,20 @@
     <section class="settings-card" aria-labelledby="changelogTitle">
       <div class="settings-card-head">
         <h2 id="changelogTitle">Changelog</h2>
-        <span class="settings-card-note">Latest: v0.9.3-alpha</span>
+        <span class="settings-card-note">Latest: v0.9.4-alpha</span>
       </div>
       <div class="changelog">
+        <div class="changelog-entry">
+          <div class="changelog-entry-head">
+            <strong class="changelog-version">0.9.4-alpha</strong>
+            <span class="changelog-date">21 December 2026</span>
+          </div>
+          <ul>
+            <li>Restored the OpenStreetMap Carto background behind the OpenRailwayMap overlay.</li>
+            <li>New Map settings for OSM Carto and OpenRailwayMap switches, NSW DCS satellite imagery or a custom XYZ tile URL, and live train, station, maintenance-centre and level-crossing layers.</li>
+            <li>Map backgrounds and layer choices are saved per device, with existing layer preferences migrated automatically.</li>
+          </ul>
+        </div>
         <div class="changelog-entry">
           <div class="changelog-entry-head">
             <strong class="changelog-version">0.9.3-alpha</strong>
@@ -359,7 +478,7 @@
         <h2 id="aboutTitle">About</h2>
       </div>
       <div class="about-grid">
-        <div><span>Version</span><strong id="aboutVersion">v0.9.3-alpha</strong></div>
+        <div><span>Version</span><strong id="aboutVersion">v0.9.4-alpha</strong></div>
         <div><span>Visitors</span><strong id="aboutVisitors">—</strong></div>
         <div><span>Project</span><a href="https://github.com/tx-bers/OpenRailsNSW" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div>
         <div><span>API docs</span><a href="https://github.com/tx-bers/OpenRailsNSW/blob/main/API.md" target="_blank" rel="noopener noreferrer">API.md ↗</a></div>
@@ -372,6 +491,7 @@
 
   <div id="toast" class="toast settings-toast" aria-live="polite"></div>
 
+  <script src="/static/map-settings.js"></script>
   <script src="/static/settings.js"></script>
 </body>
 </html>

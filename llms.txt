@@ -4,7 +4,7 @@
 
 ## About
 
-OpenRailsNSW displays live train positions across the Sydney rail network using Transport for NSW GTFS Realtime data. Current version: **0.9.3-alpha**.
+OpenRailsNSW displays live train positions across the Sydney rail network using Transport for NSW GTFS Realtime data. Current version: **0.9.4-alpha**.
 
 Live website: https://krsrv.tail416182.ts.net/
 
@@ -14,8 +14,8 @@ Live website: https://krsrv.tail416182.ts.net/
 - JavaScript: frontend logic
 - HTML and CSS: interface
 - SQLite: privacy-friendly visitor analytics and heritage events
-- Leaflet: interactive map
-- OpenRailwayMap: railway map tiles and station metadata
+- Leaflet: interactive map with an OSM Carto background, separate OpenRailwayMap overlay, and optional NSW DCS (SIX Maps) satellite or custom XYZ tile backgrounds
+- OpenRailwayMap: railway map overlay and station metadata
 - OpenStreetMap, Overpass API, Wikidata and Wikipedia: map data, maintenance-centre polygons, level crossings, station metadata and photos
 - Transport for NSW: live vehicle data and level-crossing attributes
 - Ollama (optional Gemini/Groq/OpenRouter fallback): heritage event summaries
@@ -55,7 +55,9 @@ The site has three pages: the live map at `/`, the TripLists-style network timet
 calling-pattern dialog), and heritage events plus active runs at `/events`. The map includes glowing maintenance-centre
 polygons and road/pedestrian level crossings from OpenStreetMap and Transport for NSW, with a
 Layers control to toggle each. A settings page at `/settings` holds themes,
-accent colours, UX theme choices, banner preferences, a bring-your-own AI provider key and a
+accent colours, UX theme choices, banner preferences, map background and live-layer controls
+(OSM Carto, OpenRailwayMap overlay, NSW DCS satellite or custom XYZ tiles, live trains, station
+markers, maintenance centres and level crossings), a bring-your-own AI provider key and a
 changelog. Event moderation is handled by the Discord and Telegram bots; signed-in managers
 can also change run dates, details, cancellations and endings from `/events`.
 

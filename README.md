@@ -1,6 +1,6 @@
 # 🚆 OpenRailsNSW
 
-[![Version](https://img.shields.io/badge/version-0.9.3--alpha-orange?style=flat-square)](https://github.com/tx-bers/OpenRailsNSW)
+[![Version](https://img.shields.io/badge/version-0.9.4--alpha-orange?style=flat-square)](https://github.com/tx-bers/OpenRailsNSW)
 [![Status](https://img.shields.io/badge/status-alpha-orange?style=flat-square)](#project-status)
 [![GitHub stars](https://img.shields.io/github/stars/tx-bers/OpenRailsNSW?style=flat-square&logo=github)](https://github.com/tx-bers/OpenRailsNSW/stargazers)
 [![Forks](https://img.shields.io/github/forks/tx-bers/OpenRailsNSW?style=flat-square&logo=github)](https://github.com/tx-bers/OpenRailsNSW/forks)
@@ -20,7 +20,7 @@ OpenRailsNSW is a web-based railway tracking platform that displays live Sydney 
 ## Features
 
 - Live Sydney Trains vehicle positions
-- OpenRailwayMap-style map with Infrastructure, Operator and Line colours modes, railway presets and muted base tiles
+- OpenStreetMap Carto background with an independently toggleable OpenRailwayMap overlay, NSW DCS satellite imagery or custom XYZ tiles, plus Infrastructure, Operator and Line colours map modes
 - Vehicle information and tracking
 - Train set and carriage information where available
 - Multi-select fleet filter with live running counts
@@ -37,14 +37,14 @@ OpenRailsNSW is a web-based railway tracking platform that displays live Sydney 
 - Discord and Telegram prompts for run date, start, duration, end and rating
 - Event cards with **Track vehicle** and **See info** sidebar actions
 - Dark/light themes, accent colours and banner preferences saved per device
-- Settings page with bring-your-own AI provider and UX theme choices
+- Settings page with map background and live-layer controls, bring-your-own AI provider and UX theme choices
 - Public API for accessing vehicle data, events and site statistics
 
 support? want to help? come to our discord: https://discord.gg/NsRDu8BF
 
 ## Project status
 
-**Alpha 0.9.3** - early but usable. The live map, station pages, alerts and
+**Alpha 0.9.4** - early but usable. The live map, station pages, alerts and
 rare-train spotting all work. Track a train to draw its scheduled route, see how
 fresh its last report is, and ask your own AI provider for an approximation when
 it goes quiet. Heritage and rare-event banners with AI summaries are included,
@@ -54,8 +54,11 @@ alpha.
 
 ## Changelog
 
-Latest release: **0.9.3-alpha** (18 December 2026)
+Latest release: **0.9.4-alpha** (21 December 2026)
 
+- Restored the OSM Carto background behind the OpenRailwayMap overlay, with separate base and overlay panes
+- Map settings for OSM Carto and OpenRailwayMap switches, NSW DCS satellite imagery (SIX Maps) or a custom XYZ tile URL, and live train, station, maintenance-centre and level-crossing layers
+- Map backgrounds and layer choices saved per device in `orails.mapSettings`, migrating legacy maintenance-centre and level-crossing preferences
 - OpenRailwayMap-style live map with OpenRailwayMap raster tiles, scale bar, legend toggle and News/About dialog
 - Infrastructure, Operator and Line colours map modes; Infrastructure presets for Standard, Max speed, Signals, Electrification and Gauge
 - Operator and line-colour route overlays with operator/route toggles and mode-aware train marker, popup and tracked-route colours

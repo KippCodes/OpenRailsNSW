@@ -75,8 +75,20 @@
     return ai;
   }
 
+  const mapStore = window.ORailsMapSettings;
+  const MAP_FALLBACK = {
+    basemap: 'osm',
+    satelliteUrl: 'https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/{z}/{y}/{x}',
+    orm: true,
+    trains: true,
+    stations: true,
+    maintenance: true,
+    crossings: true
+  };
+
   let settings = loadSettings();
   let ai = loadAI();
+  let mapSettings = mapStore ? mapStore.read() : Object.assign({}, MAP_FALLBACK);
 
   function applyTheme(theme, accent, motion) {
     const resolved = theme === 'system'
@@ -109,6 +121,73 @@
     $('autoOpenToggle').checked = settings.autoOpen !== false;
     $('tickerSpeed').value = settings.tickerSpeed || 'normal';
     $('motionChoice').value = settings.motion || 'normal';
+    syncMapControls();
+  }
+
+  function syncMapControls() {
+    if (!$('mapOsmToggle')) return;
+    const basemap = mapSettings.basemap || 'osm';
+
+    $('mapOsmToggle').checked = basemap === 'osm';
+    $('mapOrmToggle').checked = mapSettings.orm !== false;
+    $('mapTrainsToggle').checked = mapSettings.trains !== false;
+    $('mapStationsToggle').checked = mapSettings.stations !== false;
+    $('mapMaintenanceToggle').checked = mapSettings.maintenance !== false;
+    $('mapCrossingsToggle').checked = mapSettings.crossings !== false;
+
+    document.querySelectorAll('[data-satellite-choice]').forEach((button) => {
+      const choice = button.dataset.satelliteChoice;
+      const active = choice === 'nsw'
+        ? basemap === 'nsw'
+        : choice === 'custom'
+          ? basemap === 'custom'
+          : basemap !== 'nsw' && basemap !== 'custom';
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-checked', active ? 'true' : 'false');
+    });
+
+    $('mapSatelliteUrlRow').hidden = basemap !== 'custom';
+    $('mapSatelliteUrl').value = mapSettings.satelliteUrl || MAP_FALLBACK.satelliteUrl;
+  }
+
+  function setMapResult(message, kind) {
+    const result = $('mapResult');
+    if (!result) return;
+    if (!message) {
+      result.hidden = true;
+      return;
+    }
+    result.hidden = false;
+    result.className = 'result-line' + (kind ? ' ' + kind : ' ok');
+    result.textContent = message;
+  }
+
+  function normalizeMapUrl(value) {
+    if (mapStore) return mapStore.normalizeTileUrl(value);
+    const url = String(value || '').trim();
+    if (!url) return '';
+    return url
+      .replace(/%7B/gi, '{')
+      .replace(/%7D/gi, '}')
+      .replace(/\{Z\}/g, '{z}')
+      .replace(/\{X\}/g, '{x}')
+      .replace(/\{Y\}/g, '{y}');
+  }
+
+  function validMapUrl(value) {
+    if (mapStore) return mapStore.isValidTileUrl(value);
+    return /^https?:\/\//i.test(value) &&
+      /\{z\}/i.test(value) &&
+      /\{x\}/i.test(value) &&
+      /\{y\}/i.test(value);
+  }
+
+  function saveMapSettings(patch, message, kind) {
+    mapSettings = mapStore
+      ? mapStore.save(patch)
+      : Object.assign({}, mapSettings, patch);
+    syncMapControls();
+    if (message) setMapResult(message, kind || 'ok');
   }
 
   function saveSettings(patch) {
@@ -142,6 +221,76 @@
   $('autoOpenToggle').addEventListener('change', (event) => saveSettings({ autoOpen: event.target.checked }));
   $('tickerSpeed').addEventListener('change', (event) => saveSettings({ tickerSpeed: event.target.value }));
   $('motionChoice').addEventListener('change', (event) => saveSettings({ motion: event.target.value }));
+
+  /* ---------------- Map backgrounds and layers ---------------- */
+
+  $('mapOsmToggle').addEventListener('change', (event) => {
+    if (event.target.checked) {
+      saveMapSettings({ basemap: 'osm' }, 'OSM Carto background enabled.');
+    } else {
+      saveMapSettings({ basemap: 'none' }, 'OSM Carto background disabled.');
+    }
+  });
+
+  $('mapOrmToggle').addEventListener('change', (event) => {
+    saveMapSettings(
+      { orm: event.target.checked },
+      event.target.checked ? 'OpenRailwayMap overlay enabled.' : 'OpenRailwayMap overlay disabled.'
+    );
+  });
+
+  document.querySelectorAll('[data-satellite-choice]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const choice = button.dataset.satelliteChoice;
+      if (choice === 'off') {
+        saveMapSettings({ basemap: 'osm' }, 'Satellite imagery off. OSM Carto background restored.');
+        return;
+      }
+      if (choice === 'nsw') {
+        saveMapSettings({ basemap: 'nsw' }, 'NSW DCS satellite imagery selected.');
+        return;
+      }
+
+      const normalized = normalizeMapUrl($('mapSatelliteUrl').value || MAP_FALLBACK.satelliteUrl);
+      if (!validMapUrl(normalized)) {
+        $('mapSatelliteUrlRow').hidden = false;
+        setMapResult('Enter a full http(s) URL containing {z}, {x} and {y} placeholders.', 'error');
+        return;
+      }
+      saveMapSettings({ basemap: 'custom', satelliteUrl: normalized }, 'Custom satellite imagery selected.');
+    });
+  });
+
+  $('mapSatelliteUrl').addEventListener('change', () => {
+    const normalized = normalizeMapUrl($('mapSatelliteUrl').value);
+    if (!validMapUrl(normalized)) {
+      setMapResult('Enter a full http(s) URL containing {z}, {x} and {y} placeholders.', 'error');
+      return;
+    }
+    const patch = { satelliteUrl: normalized };
+    if (mapSettings.basemap === 'custom') patch.basemap = 'custom';
+    saveMapSettings(patch, 'Custom satellite tile URL saved.');
+  });
+
+  $('mapSatelliteReset').addEventListener('click', () => {
+    const normalized = normalizeMapUrl(MAP_FALLBACK.satelliteUrl);
+    $('mapSatelliteUrl').value = normalized;
+    saveMapSettings({ satelliteUrl: normalized }, 'NSW DCS default satellite URL restored.');
+  });
+
+  [
+    ['mapTrainsToggle', 'trains', 'Live train positions'],
+    ['mapStationsToggle', 'stations', 'Station markers'],
+    ['mapMaintenanceToggle', 'maintenance', 'Maintenance centres'],
+    ['mapCrossingsToggle', 'crossings', 'Level crossings']
+  ].forEach(([id, key, label]) => {
+    $(id).addEventListener('change', (event) => {
+      saveMapSettings(
+        { [key]: event.target.checked },
+        label + (event.target.checked ? ' enabled.' : ' disabled.')
+      );
+    });
+  });
 
   if (window.matchMedia) {
     const query = window.matchMedia('(prefers-color-scheme: light)');
@@ -311,24 +460,29 @@
     .then((response) => response.ok ? response.json() : null)
     .then((data) => {
       if (!data) return;
-      $('aboutVersion').textContent = 'v' + (data.version || '0.7.0-alpha');
+      $('aboutVersion').textContent = 'v' + (data.version || '0.9.4-alpha');
       const visitors = Number(data.visitors || 0);
       $('aboutVisitors').textContent = visitors.toLocaleString() + ' ' + (visitors === 1 ? 'visitor' : 'visitors');
     })
     .catch(() => {});
 
   $('resetSettings').addEventListener('click', () => {
-    if (!window.confirm('Reset appearance, AI provider and saved keys on this device?')) return;
+    if (!window.confirm('Reset appearance, map, AI provider and saved keys on this device?')) return;
     try {
       localStorage.removeItem(SETTINGS_KEY);
       localStorage.removeItem(AI_STORE);
+      localStorage.removeItem('orails.mapTheme');
       LEGACY_KEYS.forEach((key) => localStorage.removeItem(key));
+      if (mapStore) mapStore.reset();
+      else localStorage.removeItem('orails.layers');
       sessionStorage.removeItem('orails.tickerHidden');
     } catch (err) {}
     settings = loadSettings();
     ai = Object.assign({}, AI_DEFAULTS);
+    mapSettings = mapStore ? mapStore.read() : Object.assign({}, MAP_FALLBACK);
     applyTheme(settings.theme, settings.accent, settings.motion);
     syncControls();
+    setMapResult('');
     aiProvider.value = AI_DEFAULTS.provider;
     aiModel.value = AI_DEFAULTS.model;
     aiModel.placeholder = AI_MODELS[AI_DEFAULTS.provider];

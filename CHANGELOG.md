@@ -3,6 +3,35 @@
 All notable changes to **OpenRailsNSW** are recorded here. The project is in alpha, so
 versions use the `0.x.y-alpha` format and may include breaking changes.
 
+## [0.9.4-alpha] - 21 December 2026
+
+### Added
+
+- **Map settings**: new Map card in `/settings` with switches for the OSM Carto background and
+  the OpenRailwayMap overlay, a satellite imagery choice (Off, NSW DCS, Custom), a custom XYZ
+  tile URL field with `{z}`/`{x}`/`{y}` validation and an NSW default reset.
+- **NSW DCS satellite imagery**: optional SIX Maps aerial imagery background with attribution to
+  NSW Department of Customer Service, plus support for custom tile URLs (encoded or plain
+  placeholders, ArcGIS `{z}/{y}/{x}` order accepted).
+- **Live layer toggles**: show or hide live train markers, station markers, maintenance centres
+  and level crossings from Map settings; the train list and station search keep working while
+  markers are hidden.
+- Map preferences are saved per device in `orails.mapSettings`; legacy `orails.layers`
+  maintenance-centre and level-crossing choices migrate automatically.
+
+### Changed
+
+- **Restored OSM Carto background**: the live map now defaults to OpenStreetMap Carto tiles with
+  OpenRailwayMap tiles rendered in a separate overlay pane, instead of OpenRailwayMap directly in
+  the default tile pane.
+- Basemap and OpenRailwayMap panes are muted separately for Operator and Line colours modes.
+- The legend hides the OpenRailwayMap entry while the overlay is off, and the map About/News
+  dialog and documentation describe the new backgrounds and Map settings.
+
+### Fixed
+
+- Live map no longer loses its background when only OpenRailwayMap tiles are shown.
+
 ## [0.9.3-alpha] - 18 December 2026
 
 ### Added

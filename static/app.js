@@ -1,8 +1,33 @@
 
 const map = L.map('map', { zoomControl: false }).setView([-33.8688, 151.2093], 12);
+map.createPane('basePane');
+map.getPane('basePane').style.zIndex = 200;
+map.createPane('ormPane');
+map.getPane('ormPane').style.zIndex = 250;
 map.createPane('railLinesPane');
 map.getPane('railLinesPane').style.zIndex = 360;
 const railLinesRenderer = L.svg({ pane: 'railLinesPane' });
+
+const OSM_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+const OSM_TILE_ATTRIBUTION =
+  '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
+const NSW_SATELLITE_TILE_URL =
+  'https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/{z}/{y}/{x}';
+const NSW_SATELLITE_ATTRIBUTION =
+  'Imagery &copy; <a href="https://maps.six.nsw.gov.au/" target="_blank" rel="noopener">NSW Department of Customer Service (SIX Maps)</a>';
+const CUSTOM_SATELLITE_ATTRIBUTION = 'Custom satellite imagery';
+
+const mapSettings = window.ORailsMapSettings
+  ? window.ORailsMapSettings.read()
+  : {
+      basemap: 'osm',
+      satelliteUrl: NSW_SATELLITE_TILE_URL,
+      orm: true,
+      trains: true,
+      stations: true,
+      maintenance: true,
+      crossings: true
+    };
 
 const ORM_TILE_STYLES = {
   standard: {
@@ -97,17 +122,111 @@ function ormTileUrl() {
   return (ORM_TILE_STYLES[style] || ORM_TILE_STYLES.standard).url;
 }
 
-function setBaseTile() {
+const baseMapState = {
+  layer: null,
+  key: null,
+  errorKey: null
+};
+
+function tileUrlUsable(value) {
+  return /^https?:\/\//i.test(value) &&
+    /\{z\}/i.test(value) &&
+    /\{x\}/i.test(value) &&
+    /\{y\}/i.test(value);
+}
+
+function baseMapSpec() {
+  if (mapSettings.basemap === 'osm') {
+    return {
+      key: 'osm',
+      url: OSM_TILE_URL,
+      attribution: OSM_TILE_ATTRIBUTION,
+      maxNativeZoom: 19,
+      className: 'osm-base-tiles',
+      error: 'OpenStreetMap background tiles could not be loaded. Check your connection and refresh.'
+    };
+  }
+  if (mapSettings.basemap === 'nsw') {
+    return {
+      key: 'nsw',
+      url: NSW_SATELLITE_TILE_URL,
+      attribution: NSW_SATELLITE_ATTRIBUTION,
+      maxNativeZoom: 21,
+      className: 'satellite-base-tiles',
+      error: 'NSW DCS satellite imagery could not be loaded. Check your connection and try again.'
+    };
+  }
+  if (mapSettings.basemap === 'custom' && tileUrlUsable(mapSettings.satelliteUrl)) {
+    return {
+      key: 'custom|' + mapSettings.satelliteUrl,
+      url: mapSettings.satelliteUrl,
+      attribution: CUSTOM_SATELLITE_ATTRIBUTION,
+      maxNativeZoom: 21,
+      className: 'satellite-base-tiles',
+      error: 'Custom satellite tiles could not be loaded. Check the tile URL in Settings.'
+    };
+  }
+  return null;
+}
+
+function applyBaseMap() {
+  const spec = baseMapSpec();
+  const key = spec ? spec.key : 'none';
+  const wrap = mapWrapElement();
+  if (wrap) wrap.dataset.baseMap = mapSettings.basemap;
+
+  if (baseMapState.key === key) return;
+  if (baseMapState.layer) {
+    map.removeLayer(baseMapState.layer);
+    baseMapState.layer = null;
+  }
+  baseMapState.key = key;
+  baseMapState.errorKey = null;
+  if (!spec) return;
+
+  const layer = L.tileLayer(spec.url, {
+    pane: 'basePane',
+    attribution: spec.attribution,
+    maxZoom: 21,
+    maxNativeZoom: spec.maxNativeZoom,
+    minZoom: 3,
+    className: spec.className
+  });
+  layer.on('tileerror', () => {
+    if (baseMapState.errorKey === key) return;
+    baseMapState.errorKey = key;
+    showMapToast(spec.error);
+  });
+  layer.addTo(map);
+  baseMapState.layer = layer;
+}
+
+function applyOrmTile() {
+  const wrap = mapWrapElement();
+  if (wrap) wrap.dataset.orm = mapSettings.orm ? 'on' : 'off';
+
+  if (!mapSettings.orm) {
+    if (mapModeState.tileLayer) {
+      map.removeLayer(mapModeState.tileLayer);
+      mapModeState.tileLayer = null;
+      mapModeState.tileUrl = null;
+    }
+    return;
+  }
+
   const url = ormTileUrl();
   if (mapModeState.tileLayer && mapModeState.tileUrl === url) return;
   if (mapModeState.tileLayer) map.removeLayer(mapModeState.tileLayer);
   mapModeState.tileUrl = url;
+  mapModeState.tileErrorShown = false;
 
   const layer = L.tileLayer(url, {
+    pane: 'ormPane',
     attribution: ORM_TILE_ATTRIBUTION,
-    maxZoom: 19,
+    maxZoom: 21,
+    maxNativeZoom: 19,
     minZoom: 3,
-    className: 'orm-base-tiles'
+    className: 'orm-overlay-tiles'
   });
   layer.on('tileerror', () => {
     if (mapModeState.tileErrorShown) return;
@@ -116,6 +235,11 @@ function setBaseTile() {
   });
   layer.addTo(map);
   mapModeState.tileLayer = layer;
+}
+
+function setBaseTile() {
+  applyBaseMap();
+  applyOrmTile();
 }
 
 readMapModePrefs();
@@ -425,6 +549,12 @@ const infraState = {
 };
 
 function readInfraPrefs() {
+  if (window.ORailsMapSettings) {
+    const saved = window.ORailsMapSettings.read();
+    infraState.prefs.maintenance = saved.maintenance !== false;
+    infraState.prefs.crossings = saved.crossings !== false;
+    return;
+  }
   try {
     const saved = JSON.parse(localStorage.getItem(INFRA_STORAGE_KEY) || '{}');
     if (typeof saved.maintenance === 'boolean') infraState.prefs.maintenance = saved.maintenance;
@@ -435,6 +565,13 @@ function readInfraPrefs() {
 }
 
 function saveInfraPrefs() {
+  if (window.ORailsMapSettings) {
+    window.ORailsMapSettings.save({
+      maintenance: infraState.prefs.maintenance,
+      crossings: infraState.prefs.crossings
+    });
+    return;
+  }
   try {
     localStorage.setItem(INFRA_STORAGE_KEY, JSON.stringify(infraState.prefs));
   } catch (err) {
@@ -1011,11 +1148,15 @@ function refreshMarkerStyles() {
 
 function renderMapLegend() {
   const markerText = $('legendMarkerText');
+  const modeItem = $('legendMode');
   const modeText = $('legendModeText');
   if (markerText) {
     markerText.textContent = mapModeState.mode === 'operator'
       ? 'Run number · operator colour'
       : 'Run number · line colour';
+  }
+  if (modeItem) {
+    modeItem.hidden = mapModeState.mode === 'infrastructure' && mapSettings.orm === false;
   }
   if (modeText) {
     modeText.textContent = mapModeState.mode === 'operator'
@@ -1062,19 +1203,20 @@ function setMapMode(mode) {
 const MAP_ABOUT_CONTENT = {
   about: `
     <h2 id="mapAboutHeading">About OpenRailsNSW</h2>
-    <p class="map-about-lead">Live train tracking across the Sydney rail network on an OpenRailwayMap-style railway map.</p>
-    <p>The base map uses OpenRailwayMap raster tiles rendered from OpenStreetMap railway data,
-       so tracks, stations, yards and railway symbols look like the OpenRailwayMap reference.
-       Infrastructure presets switch between standard, max speed, signals, electrification and
-       gauge views.</p>
-    <p>Operator and Line colours views add simplified route geometry on top of a muted railway
-       base map, colouring lines and live trains by operator or by line colour. Station details
+    <p class="map-about-lead">Live train tracking across the Sydney rail network with OpenStreetMap and OpenRailwayMap backgrounds.</p>
+    <p>The default background is OpenStreetMap Carto, with OpenRailwayMap railway tiles overlaid in
+       a separate pane. Map settings can hide either layer, switch the background to NSW DCS
+       satellite imagery (SIX Maps) or custom XYZ tiles, and toggle live trains, station markers,
+       maintenance centres and level crossings. Infrastructure presets switch between standard,
+       max speed, signals, electrification and gauge views.</p>
+    <p>Operator and Line colours views add simplified route geometry on top of a muted
+       background, colouring lines and live trains by operator or by line colour. Station details
        and railway-yard / level-crossing popups include OpenStreetMap IDs, links and tags.</p>
     <div class="map-about-grid">
       <div><span>Live positions</span><strong>Transport for NSW GTFS Realtime</strong></div>
-      <div><span>Railway base map</span><strong>OpenRailwayMap · OpenStreetMap</strong></div>
+      <div><span>Base map</span><strong>OSM Carto · OpenRailwayMap · NSW DCS</strong></div>
       <div><span>Station metadata</span><strong>OpenStreetMap · Wikipedia · Wikidata</strong></div>
-      <div><span>Version</span><strong>0.9.3-alpha</strong></div>
+      <div><span>Version</span><strong>0.9.4-alpha</strong></div>
     </div>
     <div class="map-about-links">
       <a href="/timetable">Network timetable ↗</a>
@@ -1086,6 +1228,13 @@ const MAP_ABOUT_CONTENT = {
   news: `
     <h2 id="mapAboutHeading">News</h2>
     <div class="map-about-news">
+      <article class="map-about-news-item">
+        <span class="map-about-version">v0.9.4-alpha</span>
+        <strong>Map backgrounds &amp; settings</strong>
+        <p>OSM Carto is back behind the OpenRailwayMap overlay. New Map settings control OSM
+           Carto, the railway overlay, NSW DCS satellite or custom tile backgrounds, and live
+           train, station, maintenance and level-crossing layers.</p>
+      </article>
       <article class="map-about-news-item">
         <span class="map-about-version">v0.9.3-alpha</span>
         <strong>OpenRailwayMap-style live map</strong>
@@ -1672,6 +1821,10 @@ function matchesTrainFilter(v, categoryCounts = null) {
 }
 
 
+function trainsVisible() {
+  return mapSettings.trains !== false;
+}
+
 function renderVehicles(data) {
   const vehicles = data.vehicles || [];
   tripVehicleIds = new Map(
@@ -1749,7 +1902,7 @@ const visibleVehicles = vehicles.filter(v =>
     if (!marker) {
       marker = L.marker([v.latitude, v.longitude], {
         icon: markerIcon(v)
-      }).addTo(map);
+      });
 
       marker.on('click', () => selectVehicle(id, true));
       markers.set(id, marker);
@@ -1766,7 +1919,7 @@ const matchesSet = matchesTrainFilter(v);
       selectedCarriages === 'all' ||
       String(v.carriages) === selectedCarriages;
 
-    if (matchesSet && matchesCarriages) {
+    if (matchesSet && matchesCarriages && trainsVisible()) {
       if (!map.hasLayer(marker)) marker.addTo(map);
     } else {
       if (map.hasLayer(marker)) map.removeLayer(marker);
@@ -1924,7 +2077,7 @@ async function loadStats() {
     const visitors = Number(stats.visitors || 0);
     const label = visitors === 1 ? 'visitor' : 'visitors';
     $('siteStats').textContent =
-      `v${stats.version || '0.9.3-alpha'} · ${visitors.toLocaleString()} ${label}`;
+      `v${stats.version || '0.9.4-alpha'} · ${visitors.toLocaleString()} ${label}`;
   } catch (err) {
     // Stats are optional; keep the static version label on failure.
   }
