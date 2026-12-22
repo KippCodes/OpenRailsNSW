@@ -550,7 +550,7 @@ def build_crossing_features(raw_nodes, raw_parents, tfnsw_data):
             same_road = bool(t_road and (item["props"].get("road") or "").lower() == t_road and d <= 80)
             if not (ref_match or same_road or d <= 45):
                 continue
-            priority = 0 if ref_match else 1
+            priority = 0 if ref_match else (1 if same_road else 2)
             kind_rank = 0 if item["props"]["kind"] == "road" else 1
             pairs.append((priority, kind_rank, round(d, 1), ti, oi))
     pairs.sort()
@@ -560,7 +560,7 @@ def build_crossing_features(raw_nodes, raw_parents, tfnsw_data):
     for priority, _kind_rank, d, ti, oi in pairs:
         if ti in matched_t or oi in matched_o:
             continue
-        if priority == 1 and d > 45:
+        if priority == 2 and d > 45:
             continue
         matched_t[ti] = oi
         matched_o[oi] = ti
