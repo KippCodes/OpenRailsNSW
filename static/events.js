@@ -114,7 +114,8 @@
 
   function renderTicker() {
     const settings = readSettings();
-    const hidden = sessionStorage.getItem(TICKER_HIDDEN_KEY) === '1';
+    let hidden = false;
+    try { hidden = sessionStorage.getItem(TICKER_HIDDEN_KEY) === '1'; } catch (err) {}
     const events = state.events;
     const mixed = new Set(events.map((e) => String(e.category || 'event'))).size > 1;
 
@@ -380,8 +381,10 @@
   // React to settings changes made in another tab.
   window.addEventListener('storage', (event) => {
     if (event.key === SETTINGS_KEY) {
-      if (event.newValue && JSON.parse(event.newValue).ticker !== false) {
-        sessionStorage.removeItem(TICKER_HIDDEN_KEY);
+      let tickerOn = true;
+      try { tickerOn = JSON.parse(event.newValue || '{}').ticker !== false; } catch (err) {}
+      if (event.newValue && tickerOn) {
+        try { sessionStorage.removeItem(TICKER_HIDDEN_KEY); } catch (err) {}
         state.signature = '';
       }
       renderTicker();
