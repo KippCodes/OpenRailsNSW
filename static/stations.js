@@ -9,10 +9,19 @@
 
   // ---------- glowing station areas ----------
 
-  const STATION_BASE_RADIUS_M = 118;
-  const STATION_MAX_RADIUS_M = 250;
-  const STATION_RING_POINTS = 44;
+  const STATION_BASE_HALF_LENGTH_M = 96;
+  const STATION_LINE_HALF_LENGTH_M = 8;
+  const STATION_PLATFORM_HALF_LENGTH_M = 10;
+  const STATION_MIN_HALF_LENGTH_M = 112;
+  const STATION_MAX_HALF_LENGTH_M = 225;
+  const STATION_BASE_HALF_WIDTH_M = 34;
+  const STATION_LINE_HALF_WIDTH_M = 3;
+  const STATION_PLATFORM_HALF_WIDTH_M = 5;
+  const STATION_MIN_HALF_WIDTH_M = 46;
+  const STATION_MAX_HALF_WIDTH_M = 132;
+  const STATION_CAP_POINTS = 22;
   const stationLayer = L.layerGroup();
+  const stationBearingCache = new Map();
   const stationRegions = new Map();
   let stationRenderer = null;
   let stationPaneReady = false;
@@ -96,39 +105,136 @@
     stationPaneReady = true;
   }
 
-  function stationSeed(id) {
-    return String(id).split('').reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 360;
+  function stationPlatformCount(station) {
+    if (Array.isArray(station.platforms)) return station.platforms.length;
+    const count = Number(station.platforms);
+    return Number.isFinite(count) ? count : 0;
   }
 
-  function stationRadius(station) {
+  function stationHalfLength(station) {
     const lineCount = (station.lines || []).length;
-    const platformCount = (station.platforms || []).length;
+    const platformCount = stationPlatformCount(station);
     return Math.min(
-      STATION_MAX_RADIUS_M,
-      Math.max(120, STATION_BASE_RADIUS_M + lineCount * 13 + platformCount * 9)
+      STATION_MAX_HALF_LENGTH_M,
+      Math.max(
+        STATION_MIN_HALF_LENGTH_M,
+        STATION_BASE_HALF_LENGTH_M +
+          lineCount * STATION_LINE_HALF_LENGTH_M +
+          platformCount * STATION_PLATFORM_HALF_LENGTH_M
+      )
     );
   }
 
-  // A softly irregular ring in metres, deterministic per station so redraws match.
-  function stationRing(station, radius) {
+  function stationHalfWidth(station) {
+    const lineCount = (station.lines || []).length;
+    const platformCount = stationPlatformCount(station);
+    return Math.min(
+      STATION_MAX_HALF_WIDTH_M,
+      Math.max(
+        STATION_MIN_HALF_WIDTH_M,
+        STATION_BASE_HALF_WIDTH_M +
+          lineCount * STATION_LINE_HALF_WIDTH_M +
+          platformCount * STATION_PLATFORM_HALF_WIDTH_M
+      )
+    );
+  }
+
+  // Orient each station along the tracks by looking at nearby stations. At a
+  // junction the neighbours point in two directions, so pick the best-supported
+  // direction cluster first, then average members of that cluster with
+  // double-angle weights (opposite directions describe the same track).
+  function stationBearing(station) {
+    if (stationBearingCache.has(station.id)) return stationBearingCache.get(station.id);
     const lat = Number(station.latitude);
     const lon = Number(station.longitude);
-    const dLat = radius / 110540;
-    const dLon = radius / (111320 * Math.cos(lat * Math.PI / 180));
-    const seed = stationSeed(station.id) * Math.PI / 180;
-    const ring = [];
-    for (let i = 0; i < STATION_RING_POINTS; i++) {
-      const angle = (i / STATION_RING_POINTS) * Math.PI * 2;
-      const wobble = 1 +
-        0.055 * Math.sin(angle * 3 + seed) +
-        0.035 * Math.cos(angle * 5 + seed * 2) +
-        0.02 * Math.sin(angle * 7 - seed);
-      ring.push([
-        lat + Math.sin(angle) * dLat * wobble,
-        lon + Math.cos(angle) * dLon * wobble
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+      stationBearingCache.set(station.id, 0);
+      return 0;
+    }
+    const rows = [];
+    stations.forEach(other => {
+      if (!other || other.id === station.id) return;
+      const otherLat = Number(other.latitude);
+      const otherLon = Number(other.longitude);
+      if (!Number.isFinite(otherLat) || !Number.isFinite(otherLon)) return;
+      const midLat = ((lat + otherLat) / 2) * Math.PI / 180;
+      const east = (otherLon - lon) * 111320 * Math.cos(midLat);
+      const north = (otherLat - lat) * 110540;
+      const distance = Math.hypot(east, north);
+      if (distance < 40) return;
+      rows.push({ distance, bearing: Math.atan2(east, north) });
+    });
+    rows.sort((a, b) => a.distance - b.distance);
+    const nearest = rows.slice(0, 8);
+    if (!nearest.length) {
+      stationBearingCache.set(station.id, 0);
+      return 0;
+    }
+
+    const clusterLimit = (32 * Math.PI) / 180;
+    const angleDiff = (a, b) => {
+      const deg = Math.abs((a * 180 / Math.PI) - (b * 180 / Math.PI)) % 180;
+      return Math.min(deg, 180 - deg) * Math.PI / 180;
+    };
+    let best = null;
+    nearest.forEach(candidate => {
+      const members = nearest.filter(row => angleDiff(row.bearing, candidate.bearing) <= clusterLimit);
+      const weight = members.reduce((sum, row) => sum + 1 / (row.distance + 150), 0);
+      if (!best || weight > best.weight) best = { weight, members };
+    });
+    const members = best ? best.members : nearest;
+
+    let eastSum = 0;
+    let northSum = 0;
+    let weightSum = 0;
+    members.forEach(({ distance, bearing }) => {
+      const weight = 1 / (distance + 150);
+      eastSum += weight * Math.cos(bearing * 2);
+      northSum += weight * Math.sin(bearing * 2);
+      weightSum += weight;
+    });
+    const bearing = weightSum ? Math.atan2(northSum, eastSum) / 2 : 0;
+    stationBearingCache.set(station.id, bearing);
+    return bearing;
+  }
+
+  // A clean stadium/pill aligned with the tracks: two straight sides and two
+  // rounded ends. Larger stations get a wider, less elongated shape.
+  function stationCapsule(station, halfLength, halfWidth) {
+    const lat = Number(station.latitude);
+    const lon = Number(station.longitude);
+    const bearing = stationBearing(station);
+    const cosLat = Math.cos(lat * Math.PI / 180);
+    const axisEast = Math.sin(bearing);
+    const axisNorth = Math.cos(bearing);
+    const sideEast = Math.cos(bearing);
+    const sideNorth = -Math.sin(bearing);
+    const straight = Math.max(0, halfLength - halfWidth);
+    const points = [];
+
+    for (let i = 0; i <= STATION_CAP_POINTS; i++) {
+      const angle = -Math.PI / 2 + (i / STATION_CAP_POINTS) * Math.PI;
+      points.push([
+        straight + halfWidth * Math.cos(angle),
+        halfWidth * Math.sin(angle)
       ]);
     }
-    return ring;
+    for (let i = 0; i <= STATION_CAP_POINTS; i++) {
+      const angle = Math.PI / 2 + (i / STATION_CAP_POINTS) * Math.PI;
+      points.push([
+        -straight + halfWidth * Math.cos(angle),
+        halfWidth * Math.sin(angle)
+      ]);
+    }
+
+    return points.map(([along, across]) => {
+      const east = along * axisEast + across * sideEast;
+      const north = along * axisNorth + across * sideNorth;
+      return [
+        lat + north / 110540,
+        lon + east / (111320 * cosLat)
+      ];
+    });
   }
 
   function areaStyle(selected) {
@@ -152,10 +258,13 @@
 
     stations.forEach(s => {
       const selected = s.id === openId;
-      const layer = L.polygon(stationRing(s, stationRadius(s)), Object.assign({
+      const layer = L.polygon(stationCapsule(s, stationHalfLength(s), stationHalfWidth(s)), Object.assign({
         renderer: stationRenderer,
         interactive: true,
         bubblingMouseEvents: false,
+        smoothFactor: 0.5,
+        lineCap: 'round',
+        lineJoin: 'round',
         className: `station-area${selected ? ' is-selected' : ''}`
       }, areaStyle(selected)));
 

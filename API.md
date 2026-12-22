@@ -105,7 +105,9 @@ Station endpoints return `503` with a `message` while the timetable is still loa
 
 ### `GET /api/stations`
 
-Every station that trains call at: `id`, `name`, `latitude`, `longitude` and `lines` (short line names).
+Every station that trains call at: `id`, `name`, `latitude`, `longitude`, `lines` (short line
+names) and `platforms` (number of platform stops). The map uses line and platform counts to size
+its track-aligned station-area capsules.
 
 ### `GET /api/stations/<station_id>`
 
@@ -268,7 +270,9 @@ rendered with a glowing amber border and can be clicked or hovered for details.
 Level-crossing properties include `id` (`node/<id>` or `tfnsw/<number>`), `kind` (`road` or
 `pedestrian`), `name`/`road`, `line`, `operator`, `protection`, optional `barrier`, `light`,
 `bell`, `activation`, `access`, `inventory_ref`, `tfnsw_number`, `tfnsw_section`, `locality`,
-`osm_type`, `osm_id` and `source` (`osm`, `osm+tfnsw` or `tfnsw`). OSM `railway=level_crossing`
+`osm_type`, `osm_id`, `source` (`osm`, `osm+tfnsw` or `tfnsw`) and `yard` (`true` when the
+crossing is inside a rail yard, siding or depot). `yard` is derived from OSM `service=yard` or
+`usage=yard` parent ways and yard/siding/depot/arrival-road line names. OSM `railway=level_crossing`
 and `railway=crossing` nodes on active heavy rail are included, including rail-yard and
 pedestrian crossings. Light rail/tram tracks, disused, abandoned, proposed and heritage-only
 lines are excluded, except where a TfNSW public-road record supplies the crossing. TfNSW
@@ -280,6 +284,13 @@ grouped client-side into glowing red polygons (for example a road crossing with 
 pedestrian crossings on both sides), while isolated crossings remain small cyan markers.
 Clicking a group opens one combined popup listing every crossing with its kind, title, line,
 OSM ID, View/Edit links and tags.
+
+Crossings are filtered client-side by the **Level crossings** map setting: `none` hides the
+layer, `line` (default) hides features with `yard: true`, and `all` includes yard crossings.
+The default `line` scope therefore shows crossings on normal railway lines, including crossings
+inside station areas, without showing yard and siding crossings. The preference is stored in
+`orails.mapSettings.crossingsScope`, with legacy boolean `crossings` values migrated
+(`true` ? `line`, `false` ? `none`).
 
 ## Map overlay API
 

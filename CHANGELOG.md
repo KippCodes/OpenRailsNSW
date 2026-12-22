@@ -3,6 +3,26 @@
 All notable changes to **OpenRailsNSW** are recorded here. The project is in alpha, so
 versions use the `0.x.y-alpha` format and may include breaking changes.
 
+## [0.9.6-alpha] - 22 December 2026
+
+### Changed
+
+- **Track-aligned station areas**: replaced the 44-point wobble ring with a clean
+  stadium/capsule oriented along the railway. Small stations are elongated capsules (Chester Hill,
+  Harris Park) and larger interchanges become wider rounded regions (Blacktown, Parramatta,
+  Redfern, Central) sized from line and platform counts. `GET /api/stations` now also returns the
+  station platform count so the client can size areas consistently.
+
+### Added
+
+- **Level-crossing scope**: Map settings now has a **Level crossings** dropdown with exactly
+  **None**, **On line** (default) and **All**. On line hides crossings inside rail yards, sidings
+  and depots; All includes them. Legacy boolean `crossings` preferences migrate automatically.
+- **Yard classification**: infrastructure bundles now flag rail-yard crossings with a durable
+  `yard: true` property, derived from OSM `service=yard`/`usage=yard` and yard/siding/depot line
+  names. The map layer list reports how many yard crossings are hidden, and in-station crossings
+  remain visible above station areas.
+
 ## [0.9.5-alpha] - 22 December 2026
 
 ### Added

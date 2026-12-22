@@ -83,7 +83,8 @@
     trains: true,
     stations: true,
     maintenance: true,
-    crossings: true
+    crossings: true,
+    crossingsScope: 'line'
   };
 
   let settings = loadSettings();
@@ -133,7 +134,9 @@
     $('mapTrainsToggle').checked = mapSettings.trains !== false;
     $('mapStationsToggle').checked = mapSettings.stations !== false;
     $('mapMaintenanceToggle').checked = mapSettings.maintenance !== false;
-    $('mapCrossingsToggle').checked = mapSettings.crossings !== false;
+    if ($('mapCrossingsScope')) {
+      $('mapCrossingsScope').value = mapSettings.crossingsScope || (mapSettings.crossings === false ? 'none' : 'line');
+    }
 
     document.querySelectorAll('[data-satellite-choice]').forEach((button) => {
       const choice = button.dataset.satelliteChoice;
@@ -281,8 +284,7 @@
   [
     ['mapTrainsToggle', 'trains', 'Live train positions'],
     ['mapStationsToggle', 'stations', 'Station areas'],
-    ['mapMaintenanceToggle', 'maintenance', 'Maintenance centres'],
-    ['mapCrossingsToggle', 'crossings', 'Level crossings & groups']
+    ['mapMaintenanceToggle', 'maintenance', 'Maintenance centres']
   ].forEach(([id, key, label]) => {
     $(id).addEventListener('change', (event) => {
       saveMapSettings(
@@ -291,6 +293,18 @@
       );
     });
   });
+
+  if ($('mapCrossingsScope')) {
+    $('mapCrossingsScope').addEventListener('change', (event) => {
+      const scope = event.target.value;
+      const message = scope === 'none'
+        ? 'Level crossings hidden.'
+        : scope === 'all'
+          ? 'Showing all level crossings, including rail yards.'
+          : 'Showing level crossings on railway lines only.';
+      saveMapSettings({ crossingsScope: scope }, message);
+    });
+  }
 
   if (window.matchMedia) {
     const query = window.matchMedia('(prefers-color-scheme: light)');
@@ -460,7 +474,7 @@
     .then((response) => response.ok ? response.json() : null)
     .then((data) => {
       if (!data) return;
-      $('aboutVersion').textContent = 'v' + (data.version || '0.9.5-alpha');
+      $('aboutVersion').textContent = 'v' + (data.version || '0.9.6-alpha');
       const visitors = Number(data.visitors || 0);
       $('aboutVisitors').textContent = visitors.toLocaleString() + ' ' + (visitors === 1 ? 'visitor' : 'visitors');
     })

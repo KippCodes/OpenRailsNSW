@@ -7,6 +7,7 @@
   const DEFAULT_SATELLITE_URL =
     'https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/%7Bz%7D/%7By%7D/%7Bx%7D';
   const BASEMAPS = ['osm', 'nsw', 'custom', 'none'];
+  const CROSSING_SCOPES = ['none', 'line', 'all'];
   const DEFAULTS = {
     basemap: 'osm',
     satelliteUrl: DEFAULT_SATELLITE_URL,
@@ -14,7 +15,8 @@
     trains: true,
     stations: true,
     maintenance: true,
-    crossings: true
+    crossings: true,
+    crossingsScope: 'line'
   };
 
   function normalizeTileUrl(value) {
@@ -66,6 +68,17 @@
       if (typeof merged[key] !== 'boolean') merged[key] = DEFAULTS[key];
     });
 
+    // Level crossings have three scopes: none, on line (default) and all.
+    // Older versions only stored a boolean; true meant the layer was on.
+    if (CROSSING_SCOPES.includes(saved.crossingsScope)) {
+      merged.crossingsScope = saved.crossingsScope;
+    } else if (typeof merged.crossings === 'boolean') {
+      merged.crossingsScope = merged.crossings ? 'line' : 'none';
+    } else {
+      merged.crossingsScope = DEFAULTS.crossingsScope;
+    }
+    merged.crossings = merged.crossingsScope !== 'none';
+
     merged.satelliteUrl = normalizeTileUrl(merged.satelliteUrl);
     if (!isValidTileUrl(merged.satelliteUrl)) {
       merged.satelliteUrl = normalizeTileUrl(DEFAULT_SATELLITE_URL);
@@ -77,12 +90,30 @@
   }
 
   function save(patch) {
-    const next = Object.assign({}, read(), patch || {});
+    const patchData = patch || {};
+    const next = Object.assign({}, read(), patchData);
     if (!BASEMAPS.includes(next.basemap)) next.basemap = DEFAULTS.basemap;
 
     ['orm', 'trains', 'stations', 'maintenance', 'crossings'].forEach((key) => {
       next[key] = next[key] !== false;
     });
+
+    if (CROSSING_SCOPES.includes(patchData.crossingsScope)) {
+      next.crossingsScope = patchData.crossingsScope;
+      next.crossings = next.crossingsScope !== 'none';
+    } else if (typeof patchData.crossings === 'boolean') {
+      if (!patchData.crossings) {
+        next.crossingsScope = 'none';
+      } else if (!CROSSING_SCOPES.includes(next.crossingsScope) || next.crossingsScope === 'none') {
+        next.crossingsScope = 'line';
+      }
+      next.crossings = next.crossingsScope !== 'none';
+    } else {
+      if (!CROSSING_SCOPES.includes(next.crossingsScope)) {
+        next.crossingsScope = next.crossings ? 'line' : 'none';
+      }
+      next.crossings = next.crossingsScope !== 'none';
+    }
 
     next.satelliteUrl = normalizeTileUrl(next.satelliteUrl);
     if (!isValidTileUrl(next.satelliteUrl)) {
@@ -119,6 +150,7 @@
     KEY,
     LEGACY_LAYERS_KEY,
     DEFAULTS,
+    CROSSING_SCOPES,
     DEFAULT_SATELLITE_URL,
     normalizeTileUrl,
     isValidTileUrl,

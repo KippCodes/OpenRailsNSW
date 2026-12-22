@@ -228,6 +228,23 @@ def is_active_way(way):
     return True
 
 
+YARD_LINE_RE = re.compile(
+    r"\b(yard|siding|depot|stabling|maintenance|storage|arrival|arrivals|departure|berth|cripple)\b",
+    re.I,
+)
+
+
+def is_yard_crossing(active_ws, line_name):
+    """True when the crossing is inside a rail yard, siding or similar track."""
+    services = {(way_tags(w).get("service") or "").lower() for w in active_ws}
+    usages = {(way_tags(w).get("usage") or "").lower() for w in active_ws}
+    if "yard" in services or "yard" in usages:
+        return True
+    if line_name == "Rail yard":
+        return True
+    return bool(line_name and YARD_LINE_RE.search(line_name))
+
+
 def line_name_for(active_ws):
     if not active_ws:
         return None
@@ -465,12 +482,13 @@ def build_crossing_features(raw_nodes, raw_parents, tfnsw_data):
                 kind = "pedestrian"
 
         road = clean_osm_crossing_name(clean_text(tags.get("name")))
+        line_name = line_name_for(active_ws)
         props = {
             "id": f"node/{nid}",
             "kind": kind,
             "name": road,
             "road": road,
-            "line": line_name_for(active_ws),
+            "line": line_name,
             "operator": operator_for(active_ws, tags),
             "protection": osm_protection(tags),
             "barrier": clean_text(tags.get("crossing:barrier")),
@@ -485,6 +503,8 @@ def build_crossing_features(raw_nodes, raw_parents, tfnsw_data):
         }
         if clean_text(tags.get("local_ref")):
             props["local_ref"] = clean_text(tags.get("local_ref"))
+        if is_yard_crossing(active_ws, line_name):
+            props["yard"] = True
 
         included.append({
             "lat": node["lat"],

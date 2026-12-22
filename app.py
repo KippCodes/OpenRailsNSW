@@ -55,7 +55,7 @@ ALERT_REFRESH_SECONDS = max(30, int(os.getenv("ALERT_REFRESH_SECONDS", "60")))
 STATIC_RETRY_SECONDS = 300
 UPCOMING_ALERT_WINDOW = 72 * 3600
 
-APP_VERSION = "0.9.5-alpha"
+APP_VERSION = "0.9.6-alpha"
 BASE_DIR = Path(__file__).resolve().parent
 ANALYTICS_DB = Path(os.getenv("ANALYTICS_DB", BASE_DIR / "data" / "analytics.db"))
 INFRASTRUCTURE_FILE = BASE_DIR / "static" / "infrastructure.json"
@@ -5553,6 +5553,7 @@ def stations():
             "latitude": station["latitude"],
             "longitude": station["longitude"],
             "lines": [line["short_name"] for line in lines_for_station(station["id"])],
+            "platforms": len(station.get("platforms") or []),
         })
 
     items.sort(key=lambda item: item["name"])

@@ -546,21 +546,32 @@ const INFRA_CROSSING_GROUP_COLOUR = '#ff5a5f';
 const INFRA_CROSSING_GROUP_METERS = 120;
 const infraState = {
   loaded: false,
-  prefs: { maintenance: true, crossings: true },
-  layers: { maintenance: null, crossings: null }
+  prefs: { maintenance: true, crossings: true, crossingsScope: 'line' },
+  lastCrossingsScope: 'line',
+  layers: { maintenance: null, crossings: null },
+  crossingFeatures: [],
+  visibleCrossingFeatures: []
 };
 
 function readInfraPrefs() {
   if (window.ORailsMapSettings) {
     const saved = window.ORailsMapSettings.read();
     infraState.prefs.maintenance = saved.maintenance !== false;
-    infraState.prefs.crossings = saved.crossings !== false;
+    infraState.prefs.crossingsScope = saved.crossingsScope || (saved.crossings === false ? 'none' : 'line');
+    infraState.prefs.crossings = saved.crossings !== false && infraState.prefs.crossingsScope !== 'none';
+    if (infraState.prefs.crossingsScope !== 'none') {
+      infraState.lastCrossingsScope = infraState.prefs.crossingsScope;
+    }
     return;
   }
   try {
     const saved = JSON.parse(localStorage.getItem(INFRA_STORAGE_KEY) || '{}');
     if (typeof saved.maintenance === 'boolean') infraState.prefs.maintenance = saved.maintenance;
     if (typeof saved.crossings === 'boolean') infraState.prefs.crossings = saved.crossings;
+    infraState.prefs.crossingsScope = infraState.prefs.crossings ? 'line' : 'none';
+    if (infraState.prefs.crossingsScope !== 'none') {
+      infraState.lastCrossingsScope = infraState.prefs.crossingsScope;
+    }
   } catch (err) {
     // Ignore unreadable preferences and keep both layers on.
   }
@@ -570,7 +581,8 @@ function saveInfraPrefs() {
   if (window.ORailsMapSettings) {
     window.ORailsMapSettings.save({
       maintenance: infraState.prefs.maintenance,
-      crossings: infraState.prefs.crossings
+      crossings: infraState.prefs.crossings,
+      crossingsScope: infraState.prefs.crossingsScope
     });
     return;
   }
@@ -864,7 +876,8 @@ function applyInfrastructureLayers() {
 
   if (infraState.loaded) {
     const showMaintenance = infraState.prefs.maintenance;
-    const showCrossings = infraState.prefs.crossings && zoomEnough;
+    const showCrossings = infraState.prefs.crossings &&
+      infraState.prefs.crossingsScope !== 'none' && zoomEnough;
     if (maintenance) {
       if (showMaintenance && !map.hasLayer(maintenance)) maintenance.addTo(map);
       if (!showMaintenance && map.hasLayer(maintenance)) map.removeLayer(maintenance);
@@ -878,52 +891,31 @@ function applyInfrastructureLayers() {
   const legendMaintenance = $('legendMaintenance');
   const legendCrossings = $('legendCrossings');
   if (legendMaintenance) legendMaintenance.hidden = !(infraState.loaded && infraState.prefs.maintenance);
-  if (legendCrossings) legendCrossings.hidden = !(infraState.loaded && infraState.prefs.crossings);
+  if (legendCrossings) {
+    legendCrossings.hidden = !(infraState.loaded &&
+      infraState.prefs.crossings && infraState.prefs.crossingsScope !== 'none');
+  }
 }
 
-function renderInfrastructure(data) {
-  if (!data || data.status === 'unavailable' || data.status === 'error') {
-    throw new Error('Infrastructure data is unavailable.');
-  }
-  const maintenanceFeatures = (data.maintenance_centres && data.maintenance_centres.features) || [];
-  const crossingFeatures = (data.level_crossings && data.level_crossings.features) || [];
+function crossingIsYard(props) {
+  return !!(props && (props.yard === true || infraText(props.line) === 'Rail yard'));
+}
 
-  for (const key of ['maintenance', 'crossings']) {
-    const oldLayer = infraState.layers[key];
-    if (oldLayer && map.hasLayer(oldLayer)) map.removeLayer(oldLayer);
-  }
+function visibleCrossingFeatures() {
+  const features = infraState.crossingFeatures || [];
+  if (infraState.prefs.crossingsScope === 'all') return features;
+  return features.filter(feature => !crossingIsYard(feature.properties || {}));
+}
 
-  const maintenanceRenderer = L.svg({ pane: 'maintenancePane' });
-  infraState.layers.maintenance = L.geoJSON(
-    { type: 'FeatureCollection', features: maintenanceFeatures },
-    {
-      renderer: maintenanceRenderer,
-      style: () => ({
-        color: INFRA_MAINT_COLOUR,
-        weight: 2.5,
-        opacity: 1,
-        fillColor: INFRA_MAINT_COLOUR,
-        fillOpacity: 0.17,
-        lineCap: 'round',
-        lineJoin: 'round',
-        className: 'maintenance-polygon'
-      }),
-      onEachFeature(feature, layer) {
-        const props = feature.properties || {};
-        layer.bindTooltip(esc(infraMaintenanceName(props)), {
-          direction: 'top',
-          offset: [0, -4],
-          className: 'infra-tooltip tip-maint',
-          opacity: 1
-        });
-        layer.bindPopup(() => infraMaintenancePopup(props), popupOptions());
-      }
-    }
-  );
+function buildCrossingLayers() {
+  const oldLayer = infraState.layers.crossings;
+  if (oldLayer && map.hasLayer(oldLayer)) map.removeLayer(oldLayer);
 
+  const features = visibleCrossingFeatures();
+  infraState.visibleCrossingFeatures = features;
   const crossingRenderer = L.svg({ pane: 'crossingPane' });
   const crossingLayer = L.layerGroup();
-  const crossingGroups = groupCrossingFeatures(crossingFeatures, INFRA_CROSSING_GROUP_METERS);
+  const crossingGroups = groupCrossingFeatures(features, INFRA_CROSSING_GROUP_METERS);
 
   crossingGroups.forEach(group => {
     if (group.members.length === 1) {
@@ -975,25 +967,74 @@ function renderInfrastructure(data) {
   });
   infraState.layers.crossings = crossingLayer;
 
+  const total = infraState.crossingFeatures.length;
+  const hidden = Math.max(0, total - features.length);
+  const crossingsCount = $('crossingsCount');
+  if (crossingsCount) {
+    crossingsCount.textContent = String(features.length);
+    const roadCount = features.filter(f => (f.properties || {}).kind !== 'pedestrian').length;
+    const pedestrianCount = features.length - roadCount;
+    crossingsCount.title = `${roadCount} road ? ${pedestrianCount} pedestrian ? ${crossingGroups.length} mapped crossing areas` +
+      (hidden ? ` ? ${hidden} yard crossings hidden` : '');
+  }
+
+  applyInfrastructureLayers();
+}
+
+function renderInfrastructure(data) {
+  if (!data || data.status === 'unavailable' || data.status === 'error') {
+    throw new Error('Infrastructure data is unavailable.');
+  }
+  const maintenanceFeatures = (data.maintenance_centres && data.maintenance_centres.features) || [];
+  const crossingFeatures = (data.level_crossings && data.level_crossings.features) || [];
+  infraState.crossingFeatures = crossingFeatures;
+
+  for (const key of ['maintenance', 'crossings']) {
+    const oldLayer = infraState.layers[key];
+    if (oldLayer && map.hasLayer(oldLayer)) map.removeLayer(oldLayer);
+  }
+
+  const maintenanceRenderer = L.svg({ pane: 'maintenancePane' });
+  infraState.layers.maintenance = L.geoJSON(
+    { type: 'FeatureCollection', features: maintenanceFeatures },
+    {
+      renderer: maintenanceRenderer,
+      style: () => ({
+        color: INFRA_MAINT_COLOUR,
+        weight: 2.5,
+        opacity: 1,
+        fillColor: INFRA_MAINT_COLOUR,
+        fillOpacity: 0.17,
+        lineCap: 'round',
+        lineJoin: 'round',
+        className: 'maintenance-polygon'
+      }),
+      onEachFeature(feature, layer) {
+        const props = feature.properties || {};
+        layer.bindTooltip(esc(infraMaintenanceName(props)), {
+          direction: 'top',
+          offset: [0, -4],
+          className: 'infra-tooltip tip-maint',
+          opacity: 1
+        });
+        layer.bindPopup(() => infraMaintenancePopup(props), popupOptions());
+      }
+    }
+  );
+
   infraState.loaded = true;
 
   const maintenanceCount = $('maintenanceCount');
-  const crossingsCount = $('crossingsCount');
   if (maintenanceCount) maintenanceCount.textContent = String(maintenanceFeatures.length);
-  if (crossingsCount) crossingsCount.textContent = String(crossingFeatures.length);
 
-  const roadCount = crossingFeatures.filter(f => (f.properties || {}).kind !== 'pedestrian').length;
-  const pedestrianCount = crossingFeatures.length - roadCount;
-  if (crossingsCount) {
-    crossingsCount.title = `${roadCount} road · ${pedestrianCount} pedestrian · ${crossingGroups.length} mapped crossing areas`;
-  }
+  buildCrossingLayers();
 
   const hint = $('layersHint');
   if (hint) {
     const generated = infraText(data.generated_at);
     hint.textContent = generated
-      ? `Sources: OpenStreetMap · Transport for NSW · updated ${generated}`
-      : 'Sources: OpenStreetMap · Transport for NSW';
+      ? `Sources: OpenStreetMap ? Transport for NSW ? updated ${generated}`
+      : 'Sources: OpenStreetMap ? Transport for NSW';
   }
 
   applyInfrastructureLayers();
@@ -1023,13 +1064,31 @@ function setLayersPanel(open) {
 function handleInfraToggle() {
   const maintenanceBox = $('layerMaintenance');
   const crossingsBox = $('layerCrossings');
+  const previousScope = infraState.prefs.crossingsScope;
   infraState.prefs.maintenance = !!(maintenanceBox && maintenanceBox.checked);
-  infraState.prefs.crossings = !!(crossingsBox && crossingsBox.checked);
+  const crossingsOn = !!(crossingsBox && crossingsBox.checked);
+  if (crossingsOn) {
+    if (!infraState.prefs.crossingsScope || infraState.prefs.crossingsScope === 'none') {
+      infraState.prefs.crossingsScope = infraState.lastCrossingsScope || 'line';
+    }
+  } else {
+    if (infraState.prefs.crossingsScope !== 'none') {
+      infraState.lastCrossingsScope = infraState.prefs.crossingsScope;
+    }
+    infraState.prefs.crossingsScope = 'none';
+  }
+  infraState.prefs.crossings = crossingsOn;
   saveInfraPrefs();
-  if (infraState.prefs.crossings && map.getZoom() < INFRA_CROSSING_MIN_ZOOM) {
+  if (crossingsOn && map.getZoom() < INFRA_CROSSING_MIN_ZOOM) {
     showMapToast('Zoom in to see level crossings.');
   }
-  applyInfrastructureLayers();
+  if (infraState.loaded &&
+      previousScope !== infraState.prefs.crossingsScope &&
+      infraState.prefs.crossingsScope !== 'none') {
+    buildCrossingLayers();
+  } else {
+    applyInfrastructureLayers();
+  }
 }
 
 function initInfrastructure() {
@@ -1046,7 +1105,7 @@ function initInfrastructure() {
     maintenanceBox.addEventListener('change', handleInfraToggle);
   }
   if (crossingsBox) {
-    crossingsBox.checked = infraState.prefs.crossings;
+    crossingsBox.checked = infraState.prefs.crossings && infraState.prefs.crossingsScope !== 'none';
     crossingsBox.addEventListener('change', handleInfraToggle);
   }
 
@@ -1379,18 +1438,19 @@ const MAP_ABOUT_CONTENT = {
     <p>The default background is OpenStreetMap Carto, with OpenRailwayMap railway tiles overlaid in
        a separate pane. Map settings can hide either layer, switch the background to NSW DCS
        satellite imagery (SIX Maps) or custom XYZ tiles, and toggle live trains, station areas,
-       maintenance centres and level crossings. Infrastructure presets switch between standard,
-       max speed, signals, electrification and gauge views.</p>
-    <p>Stations glow as amber areas: click one to see the last train that passed, any train at
-       the platform and the next train due, then open the full station panel. Related level
-       crossings glow as red group areas with a combined OSM popup. Operator and Line colours
+       maintenance centres and level crossings (None, On line or All). Infrastructure presets
+       switch between standard, max speed, signals, electrification and gauge views.</p>
+    <p>Stations glow as amber capsules aligned with the tracks: click one to see the last train
+       that passed, any train at the platform and the next train due, then open the full station
+       panel. Level crossings on railway lines show by default; rail-yard crossings appear when
+       set to All. Related crossings glow as red group areas with a combined OSM popup. Operator and Line colours
        views add simplified route geometry on top of a muted background, colouring lines and
        live trains by operator or by line colour.</p>
     <div class="map-about-grid">
       <div><span>Live positions</span><strong>Transport for NSW GTFS Realtime</strong></div>
       <div><span>Base map</span><strong>OSM Carto · OpenRailwayMap · NSW DCS</strong></div>
       <div><span>Station metadata</span><strong>OpenStreetMap · Wikipedia · Wikidata</strong></div>
-      <div><span>Version</span><strong>0.9.5-alpha</strong></div>
+      <div><span>Version</span><strong>0.9.6-alpha</strong></div>
     </div>
     <div class="map-about-links">
       <a href="/timetable">Network timetable ↗</a>
@@ -1402,6 +1462,14 @@ const MAP_ABOUT_CONTENT = {
   news: `
     <h2 id="mapAboutHeading">News</h2>
     <div class="map-about-news">
+      <article class="map-about-news-item">
+        <span class="map-about-version">v0.9.6-alpha</span>
+        <strong>Track-aligned station areas &amp; level-crossing scope</strong>
+        <p>Station areas are now clean amber capsules aligned with the railway, growing into larger
+           rounded regions at interchanges, instead of wobbly rings. A new Level crossings setting
+           offers None, On line and All; the default On line hides crossings inside rail yards,
+           sidings and depots, while All shows them.</p>
+      </article>
       <article class="map-about-news-item">
         <span class="map-about-version">v0.9.5-alpha</span>
         <strong>Glowing station areas &amp; crossing groups</strong>
@@ -2260,7 +2328,7 @@ async function loadStats() {
     const visitors = Number(stats.visitors || 0);
     const label = visitors === 1 ? 'visitor' : 'visitors';
     $('siteStats').textContent =
-      `v${stats.version || '0.9.5-alpha'} · ${visitors.toLocaleString()} ${label}`;
+      `v${stats.version || '0.9.6-alpha'} · ${visitors.toLocaleString()} ${label}`;
   } catch (err) {
     // Stats are optional; keep the static version label on failure.
   }
