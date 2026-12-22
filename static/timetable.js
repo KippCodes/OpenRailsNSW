@@ -982,12 +982,12 @@
     if (dialog) dialog.style.setProperty('--line-colour', colour);
   }
 
-  function stopHTML(point, selectedStationId, index, total) {
+  function stopHTML(point, selectedStationId, index, firstStop, lastStop) {
     const type = point.stop_type || 'stop';
     const classes = ['tt-stop', `is-${type}`];
     if (selectedStationId && point.station_id === selectedStationId) classes.push('is-selected');
-    const isFirst = index === 0;
-    const isLast = index === total - 1;
+    const isFirst = index === firstStop;
+    const isLast = index === lastStop;
     const tags = [];
     if (type === 'pickup') tags.push('<span class="tt-stop-tag pickup">Pick-up only</span>');
     else if (type === 'dropoff') tags.push('<span class="tt-stop-tag dropoff">Drop-off only</span>');
@@ -1028,8 +1028,13 @@
     const shown = state.stopsOnly
       ? rows.filter((row) => row.point.stop_type !== 'pass')
       : rows;
+    const firstStop = points.findIndex((point) => (point.stop_type || 'stop') !== 'pass');
+    let lastStop = -1;
+    for (let i = points.length - 1; i >= 0; i--) {
+      if ((points[i].stop_type || 'stop') !== 'pass') { lastStop = i; break; }
+    }
     list.innerHTML = shown
-      .map((row) => stopHTML(row.point, selectedId, row.index, points.length))
+      .map((row) => stopHTML(row.point, selectedId, row.index, firstStop, lastStop))
       .join('');
   }
 
