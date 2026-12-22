@@ -766,8 +766,10 @@ async def on_message(message):
     if message.author.bot and not ALLOW_BOTS:
         return
     if message.content.startswith(client.command_prefix):
-        await client.process_commands(message)
-        return
+        ctx = await client.get_context(message)
+        if ctx.command is not None:
+            await client.invoke(ctx)
+            return
     if not is_target(message):
         return
 
