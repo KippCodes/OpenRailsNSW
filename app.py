@@ -3935,7 +3935,7 @@ def _parse_time_value(value):
     text = str(value).strip().lower().replace(".", "")
     if re.fullmatch(r"\d{3,4}", text):
         text = f"{int(text[:-2]):02d}:{text[-2:]}"
-    match = re.search(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", text)
+    match = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", text)
     if not match:
         return None
     hour = int(match.group(1))
@@ -4124,9 +4124,8 @@ def _apply_run_details(event, payload, changed_by="admin", reason=None):
         text = str(rating_value).strip().lower()
         if text in ("auto", "self", "ai", "fleet"):
             base_rating = event.get("interest_score")
-            if base_rating:
-                updates["rating"] = int(base_rating)
-                updates["rating_source"] = "auto"
+            updates["rating"] = int(base_rating) if base_rating else None
+            updates["rating_source"] = "auto" if base_rating else None
         else:
             try:
                 score = int(float(text))
@@ -4284,6 +4283,27 @@ def _ai_test_allowed(ip):
         return True
 
 
+_vehicle_refresh_hits = {}
+_vehicle_refresh_lock = threading.Lock()
+VEHICLE_REFRESH_WINDOW = 20
+VEHICLE_REFRESH_MAX = 3
+
+
+def _vehicle_refresh_allowed(ip):
+    now = time.time()
+    with _vehicle_refresh_lock:
+        hits = [
+            stamp for stamp in _vehicle_refresh_hits.get(ip, [])
+            if now - stamp < VEHICLE_REFRESH_WINDOW
+        ]
+        if len(hits) >= VEHICLE_REFRESH_MAX:
+            _vehicle_refresh_hits[ip] = hits
+            return False
+        hits.append(now)
+        _vehicle_refresh_hits[ip] = hits
+        return True
+
+
 _ai_ask_hits = {}
 _ai_ask_lock = threading.Lock()
 
@@ -4341,6 +4361,11 @@ def events_page():
 @app.get("/api/vehicles")
 def vehicles():
     force = str(request.args.get("refresh") or "").lower() in ("1", "true", "yes")
+    if force and not _vehicle_refresh_allowed(request.remote_addr or "unknown"):
+        return jsonify({
+            "status": "error",
+            "message": "Please wait 20 seconds before refreshing again.",
+        }), 429
     data = get_vehicle_data(force=force)
     return jsonify({**data, "refresh_seconds": REFRESH_SECONDS})
 
@@ -4939,13 +4964,11 @@ def run_update(event_id):
     }
     detail_payload = {key: payload[key] for key in detail_keys if key in payload}
 
-    if updates:
-        before = {key: event.get(key) for key in updates}
-        event = _update_event(event_id, updates)
-        _record_event_change(
-            event_id, "edit", _run_actor(), reason,
-            {"before": before, "after": {key: event.get(key) for key in updates}},
-        )
+    if not updates and not detail_payload:
+        return jsonify({
+            "status": "error",
+            "message": "No editable fields were supplied.",
+        }), 400
 
     if detail_payload:
         try:
@@ -4955,11 +4978,13 @@ def run_update(event_id):
         except ValueError as exc:
             return jsonify({"status": "error", "message": str(exc)}), 400
 
-    if not updates and not detail_payload:
-        return jsonify({
-            "status": "error",
-            "message": "No editable fields were supplied.",
-        }), 400
+    if updates:
+        before = {key: event.get(key) for key in updates}
+        event = _update_event(event_id, updates)
+        _record_event_change(
+            event_id, "edit", _run_actor(), reason,
+            {"before": before, "after": {key: event.get(key) for key in updates}},
+        )
 
     return jsonify({"run": event})
 
@@ -5010,16 +5035,18 @@ def run_end(event_id):
     end_value = payload.get("end_time") or payload.get("end")
     if end_value not in (None, ""):
         parsed_end = _parse_time_value(end_value)
-        if parsed_end:
-            day = (
-                datetime.fromtimestamp(start, LOCAL_TIMEZONE).date()
-                if start else _local_today()
-            )
-            end = _compose_epoch(day, parsed_end[0], parsed_end[1])
-            if start and end <= start:
-                end += 86400
-        else:
-            end = now
+        if not parsed_end:
+            return jsonify({
+                "status": "error",
+                "message": "Use a valid end time such as 14:30.",
+            }), 400
+        day = (
+            datetime.fromtimestamp(start, LOCAL_TIMEZONE).date()
+            if start else _local_today()
+        )
+        end = _compose_epoch(day, parsed_end[0], parsed_end[1])
+        if start and end <= start:
+            end += 86400
     else:
         end = now
 

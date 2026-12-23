@@ -597,7 +597,11 @@ function showRefreshLimitNotice() {
 function handleRefreshClick() {
   const now = Date.now();
   refreshClickTimes = refreshClickTimes.filter(time => now - time < REFRESH_WINDOW_MS);
-  if (now < refreshCooldownUntil || refreshClickTimes.length >= REFRESH_LIMIT) {
+  if (now < refreshCooldownUntil) {
+    showRefreshLimitNotice();
+    return;
+  }
+  if (refreshClickTimes.length >= REFRESH_LIMIT) {
     refreshCooldownUntil = now + REFRESH_WINDOW_MS;
     showRefreshLimitNotice();
     return;

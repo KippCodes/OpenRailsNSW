@@ -294,12 +294,12 @@
     if ($('evDialogTitle')) $('evDialogTitle').textContent = event.title || 'Event';
     if ($('evDialogEyebrow')) $('evDialogEyebrow').textContent =
       `${categoryLabel(event.category).toUpperCase()} · ${ratingText(event)}`;
-    if ($('evDialogMedia')) {
+    if ($('evDetailMedia')) {
       if (event.image_url) {
-        $('evDialogMedia').hidden = false;
-        $('evDialogMedia').style.backgroundImage = cssBackground(event.image_url);
+        $('evDetailMedia').hidden = false;
+        $('evDetailMedia').style.backgroundImage = cssBackground(event.image_url);
       } else {
-        $('evDialogMedia').hidden = true;
+        $('evDetailMedia').hidden = true;
       }
     }
     const meta = [];
@@ -361,13 +361,13 @@
     const runsList = $('runsList');
     if (runsList) {
       runsList.innerHTML = state.runs.length
-        ? state.runs.map((run) => renderRunCard(run, { manage: true })).join('')
+        ? state.runs.map((run) => renderRunCard(run, { manage: state.admin })).join('')
         : '<div class="ev-empty">No active runs right now. Forward a post to Discord or send one to the Telegram bot, then add its date and time.</div>';
     }
     const pastList = $('pastList');
     if (pastList) {
       pastList.innerHTML = state.past.length
-        ? state.past.map((run) => renderRunCard(run, { manage: true })).join('')
+        ? state.past.map((run) => renderRunCard(run, { manage: state.admin })).join('')
         : '<div class="ev-empty">No completed or cancelled runs yet.</div>';
     }
     const count = $('runsTabCount');
@@ -594,6 +594,10 @@
   }
 
   function quickEnd(id) {
+    if (!state.admin) {
+      openAdminDialog(id);
+      return;
+    }
     const reason = window.prompt('Why is this run ending?', 'Run finished');
     if (reason === null) return;
     api(`/api/runs/${id}/end`, {
