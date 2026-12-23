@@ -41,7 +41,7 @@ OpenRailsNSW is a web-based railway tracking platform that displays live Sydney 
 - Settings page with map background and live-layer controls, bring-your-own AI provider and UX theme choices
 - Public API for accessing vehicle data, events and site statistics
 
-support? want to help? come to our discord: https://discord.gg/NsRDu8BF
+support? want to help? come to our discord: [https://discord.gg/NsRDu8BF](https://discord.gg/dcx8GUeDa4)
 
 ## Project status
 
