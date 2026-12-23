@@ -1442,17 +1442,17 @@ const MAP_ABOUT_CONTENT = {
        satellite imagery (SIX Maps) or custom XYZ tiles, and toggle live trains, station areas,
        maintenance centres and level crossings (None, On line or All). Infrastructure presets
        switch between standard, max speed, signals, electrification and gauge views.</p>
-    <p>Stations glow as amber capsules aligned with the tracks: click one to see the last train
-       that passed, any train at the platform and the next train due, then open the full station
-       panel. Level crossings on railway lines show by default; rail-yard crossings appear when
-       set to All. Related crossings glow as red group areas with a combined OSM popup. Operator and Line colours
-       views add simplified route geometry on top of a muted background, colouring lines and
-       live trains by operator or by line colour.</p>
+    <p>Stations glow as amber capsules aligned with the tracks: click one for an OpenRailwayMap-style
+       station card with OSM ID links, photo, tags and route relations, then click the station name
+       for live trains in the full station panel. Level crossings on railway lines show by default;
+       rail-yard crossings appear when set to All. Related crossings glow as red group areas with a
+       combined OSM popup. Operator and Line colours views add simplified route geometry on top of
+       a muted background, colouring lines and live trains by operator or by line colour.</p>
     <div class="map-about-grid">
       <div><span>Live positions</span><strong>Transport for NSW GTFS Realtime</strong></div>
       <div><span>Base map</span><strong>OSM Carto · OpenRailwayMap · NSW DCS</strong></div>
       <div><span>Station metadata</span><strong>OpenStreetMap · Wikipedia · Wikidata</strong></div>
-      <div><span>Version</span><strong>0.9.6-alpha</strong></div>
+      <div><span>Version</span><strong>0.9.7-alpha</strong></div>
     </div>
     <div class="map-about-links">
       <a href="/timetable">Network timetable ↗</a>
@@ -1464,6 +1464,14 @@ const MAP_ABOUT_CONTENT = {
   news: `
     <h2 id="mapAboutHeading">News</h2>
     <div class="map-about-news">
+      <article class="map-about-news-item">
+        <span class="map-about-version">v0.9.7-alpha</span>
+        <strong>OpenRailwayMap-style station popups</strong>
+        <p>Station areas now open a dark OpenRailwayMap-style station card with OSM element icons,
+           monospace IDs and View/Edit links, a full-width photo with attribution, rounded tags and
+           a scrollable routes list built from OpenRailwayMap route relations. Click the station
+           name to open the live station panel.</p>
+      </article>
       <article class="map-about-news-item">
         <span class="map-about-version">v0.9.6-alpha</span>
         <strong>Track-aligned station areas &amp; level-crossing scope</strong>
@@ -2342,7 +2350,7 @@ async function loadStats() {
     const visitors = Number(stats.visitors || 0);
     const label = visitors === 1 ? 'visitor' : 'visitors';
     $('siteStats').textContent =
-      `v${stats.version || '0.9.6-alpha'} · ${visitors.toLocaleString()} ${label}`;
+      `v${stats.version || '0.9.7-alpha'} · ${visitors.toLocaleString()} ${label}`;
   } catch (err) {
     // Stats are optional; keep the static version label on failure.
   }

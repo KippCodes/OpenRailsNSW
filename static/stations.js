@@ -302,127 +302,301 @@
     });
   }
 
-  // ---------- station popup (last / current / next train) ----------
+  // ---------- station popup (OpenStreetMap / OpenRailwayMap style) ----------
 
-  function stationPopupLineChip(movement) {
-    return chip(movement.route_name, movement.route_color, movement.route_text_color);
+  const STATION_ROUTE_NAMES = {
+    T1: 'North Shore & Western Line',
+    T2: 'Leppington & Inner West Line',
+    T3: 'Liverpool & Inner West Line',
+    T4: 'Eastern Suburbs & Illawarra Line',
+    T5: 'Cumberland Line',
+    T6: 'Lidcombe & Bankstown Line',
+    T7: 'Olympic Park Line',
+    T8: 'Airport & South Line',
+    T9: 'Northern Line',
+    CCN: 'Central Coast & Newcastle Line',
+    BMT: 'Blue Mountains Line',
+    SCO: 'South Coast Line',
+    SHL: 'Southern Highlands Line',
+    HUN: 'Hunter Line',
+    REG: 'NSW TrainLink Regional',
+    WST: 'Dubbo XPT'
+  };
+
+  // OpenStreetMap element icons (node / way / relation), same artwork as OpenRailwayMap.
+  function osmTypeIcon(type) {
+    const frame = '<rect x="7" y="7" width="242" height="242" rx="32" fill="none" stroke="#000" stroke-width="12"/>';
+    if (type === 'way') {
+      return '<svg viewBox="0 0 256 256" aria-hidden="true">'
+        + '<rect x="7" y="7" width="242" height="242" rx="32" fill="#fff"/>'
+        + '<path d="M169 58 L57 145 L195 199" fill="none" stroke="#ccc" stroke-width="16"/>'
+        + '<circle cx="169" cy="58" r="24" fill="#000"/><circle cx="57" cy="145" r="24" fill="#000"/><circle cx="195" cy="199" r="24" fill="#000"/>'
+        + frame + '</svg>';
+    }
+    if (type === 'relation') {
+      return '<svg viewBox="0 0 256 256" aria-hidden="true">'
+        + '<rect x="7" y="7" width="242" height="242" rx="32" fill="#fff"/>'
+        + '<path d="M68 68 L196 62 M68 68 L196 142 M68 68 L62 196 M68 68 L142 196" fill="none" stroke="#ccc" stroke-width="16"/>'
+        + '<circle cx="196" cy="62" r="24" fill="#000"/><circle cx="196" cy="142" r="24" fill="#000"/><circle cx="62" cy="196" r="24" fill="#000"/><circle cx="142" cy="196" r="24" fill="#000"/>'
+        + '<circle cx="68" cy="68" r="32" fill="#bee6be" stroke="#000" stroke-width="8"/>'
+        + frame + '</svg>';
+    }
+    return '<svg viewBox="0 0 256 256" aria-hidden="true">'
+      + '<rect x="7" y="7" width="242" height="242" rx="32" fill="#fff"/>'
+      + '<circle cx="128" cy="128" r="24" fill="#bee6be" stroke="#000" stroke-width="10"/>'
+      + frame + '</svg>';
   }
 
-  function movementClock(movement, kind) {
-    const when = Number(movement.time);
-    if (!Number.isFinite(when)) return '';
-    if (kind === 'current') return `At ${clock(when)}`;
-    return clock(when);
+  function stationRouteName(line) {
+    const code = String((line && line.short_name) || '').trim().toUpperCase();
+    if (STATION_ROUTE_NAMES[code]) return STATION_ROUTE_NAMES[code];
+    return String((line && (line.long_name || line.short_name)) || 'Route').trim();
   }
 
-  function movementRelative(movement, kind, now) {
-    const when = Number(movement.time);
-    if (!Number.isFinite(when)) return '';
-    const diff = when - now;
-    if (kind === 'last') {
-      const mins = Math.max(1, Math.round(Math.abs(diff) / 60));
-      return mins < 60 ? `${mins} min ago` : `${Math.floor(mins / 60)}h ${mins % 60}m ago`;
-    }
-    if (kind === 'current') {
-      const mins = Math.round(Math.abs(diff) / 60);
-      return mins <= 1 ? 'At the platform' : `${mins} min at platform`;
-    }
-    return diff <= 30 ? 'Due now' : `in ${due(diff)}`;
+  function stationRouteColor(line) {
+    const color = String((line && line.color) || '').trim().replace(/^#/, '');
+    return /^[0-9a-f]{6}$/i.test(color) ? `#${color}` : '#6c757d';
   }
 
-  function movementRow(label, movement, kind, now) {
-    if (!movement) {
-      const emptyText = kind === 'last'
-        ? 'No recent train found.'
-        : kind === 'current'
-          ? 'No train at the platform right now.'
-          : 'No upcoming train in the live feed.';
-      return `
-        <div class="sp-move sp-move-${kind} is-empty">
-          <div class="sp-move-top">
-            <span class="sp-move-label">${esc(label)}</span>
-          </div>
-          <div class="sp-move-empty">${esc(emptyText)}</div>
-        </div>`;
-    }
+  function stationRouteSwatchColor(color) {
+    const value = String(color || '').trim();
+    if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value)) return value;
+    if (/^(?:rgb|hsl)a?\([\d\s.,%deg+-]+\)$/i.test(value)) return value;
+    return '#6c757d';
+  }
 
-    const delay = delayInfo(movement.delay_seconds);
-    const meta = [
-      movementClock(movement, kind),
-      movement.platform ? `Plat ${esc(movement.platform)}` : null,
-      movement.set_name && movement.set_name !== 'Unknown' ? esc(movement.set_name) : null
-    ].filter(Boolean).join(' · ');
-    const showDelay = kind !== 'last' && movement.delay_seconds != null && Math.abs(movement.delay_seconds) >= 60;
-
+  function stationRoutesHtml(routes) {
+    if (!routes.length) return '';
+    const items = routes.map(route => `
+      <li class="sp-route"><span class="sp-route-dot" style="background-color:${stationRouteSwatchColor(route.color)}"></span><span class="sp-route-name">${esc(route.label || 'Route')}</span></li>`).join('');
     return `
-      <div class="sp-move sp-move-${kind}">
-        <div class="sp-move-top">
-          <span class="sp-move-label">${esc(label)}</span>
-          <span class="sp-move-when">${esc(movementRelative(movement, kind, now))}</span>
-        </div>
-        <div class="sp-move-main">
-          ${stationPopupLineChip(movement)}
-          <span class="sp-move-dest">${esc(movement.destination || movement.terminus || 'Unknown destination')}</span>
-        </div>
-        <div class="sp-move-meta">
-          <span>${meta}</span>
-          ${showDelay ? `<span class="st-delay ${delay.cls}">${esc(delay.text)}</span>` : ''}
-        </div>
+      <div class="sp-routes-block">
+        <span class="sp-routes-title">Routes (${routes.length}):</span>
+        <ul class="sp-routes">${items}</ul>
       </div>`;
   }
 
-  function stationPopupHtml(station, data, status, errorMessage) {
-    const lines = data && data.lines && data.lines.length
-      ? data.lines
-      : (station.lines || []).slice(0, 8);
-    const lineText = lines.length
-      ? `${lines.length}${(station.lines || []).length > lines.length ? '+' : ''} lines`
+  function stationPopupRoutes(osm, detailLines, station) {
+    if (osm && Array.isArray(osm.station_routes) && osm.station_routes.length) {
+      return osm.station_routes
+        .map(route => ({
+          label: String((route && route.label) || '').trim(),
+          color: route && route.color
+        }))
+        .filter(route => route.label);
+    }
+    const lines = detailLines.length
+      ? detailLines
+      : (station.lines || []).map(short_name => ({ short_name }));
+    return lines.map(line => ({
+      label: stationRouteName(line),
+      color: stationRouteColor(line)
+    }));
+  }
+
+  function referenceLabel(key) {
+    const raw = String(key || '').trim();
+    const labels = {
+      'railway-ref': 'Railway reference',
+      'railway:ref': 'Railway reference',
+      ref: 'Reference',
+      uic: 'UIC',
+      uic_ref: 'UIC',
+      'uic-ref': 'UIC'
+    };
+    const mapped = labels[raw.toLowerCase()];
+    if (mapped) return mapped;
+    const words = raw.replace(/[:_-]+/g, ' ').trim();
+    return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Reference';
+  }
+
+  function osmReferenceText(references) {
+    return Object.entries(references || {})
+      .filter(([, value]) => String(value ?? '').trim() !== '')
+      .map(([key, value]) => `${esc(referenceLabel(key))} ${esc(value)}`)
+      .join(' &bull;&nbsp;');
+  }
+
+  function stationChip(label, valueHtml) {
+    return `<span class="sp-chip"><strong>${esc(label)}:</strong> ${valueHtml}</span>`;
+  }
+
+  function stationWikiLabel(entry) {
+    return String(entry || '').replace(/^[a-z-]{2,12}:/i, '').replace(/_/g, ' ').trim();
+  }
+
+  function stationOsmHtml(osm) {
+    if (!osm) return '';
+    const osmType = String(osm.osm_type || 'node').toLowerCase();
+    const osmId = String(osm.osm_id || '');
+    const viewUrl = osm.view_url || `https://www.openstreetmap.org/${encodeURIComponent(osmType)}/${encodeURIComponent(osmId)}`;
+    const editUrl = osm.edit_url || `https://www.openstreetmap.org/edit?editor=id&${encodeURIComponent(osmType)}=${encodeURIComponent(osmId)}`;
+
+    const photo = osm.photo
+      ? `<a class="sp-photo-link" href="${esc(osm.photo)}" target="_blank" rel="noopener noreferrer" title="Station photo">
+          <img class="sp-photo" src="${esc(osm.photo)}" alt="${esc(osm.name || '')}" referrerpolicy="no-referrer" onerror="this.closest('.sp-photo-link').remove()">
+          <span class="sp-photo-copy" title="Photo from Wikimedia Commons">&copy;</span>
+        </a>`
       : '';
-    const body = status === 'loading'
-      ? '<div class="sp-state">Looking up recent and upcoming trains…</div>'
-      : status === 'error'
-        ? `<div class="sp-state error">${esc(errorMessage || 'Live train information is unavailable.')}</div>`
-        : (() => {
-            const now = Number((data && data.realtime && data.realtime.server_time) || Math.floor(Date.now() / 1000));
-            return movementRow('Last train', data.last, 'last', now) +
-              movementRow('At the station', data.current, 'current', now) +
-              movementRow('Next train', data.next, 'next', now);
-          })();
+
+    const chips = [];
+    const stationKind = String(osm.station || osm.feature || 'station').trim().toLowerCase();
+    const stationState = String(osm.state || 'present').trim().toLowerCase();
+    chips.push(stationChip('Type', esc(stationKind)));
+    chips.push(stationChip('State', esc(stationState)));
+    const refs = osmReferenceText(osm.references);
+    if (refs) chips.push(stationChip('References', refs));
+    const operators = asList(osm.operator);
+    if (operators.length) chips.push(stationChip('Operator', esc(operators.join(', '))));
+    const owners = asList(osm.owner);
+    if (owners.length) chips.push(stationChip('Owner', esc(owners.join(', '))));
+    const networks = asList(osm.network);
+    if (networks.length) chips.push(stationChip('Network', esc(networks.join(', '))));
+    const wikidata = asList(osm.wikidata);
+    if (wikidata.length) {
+      const links = wikidata.map(id =>
+        `<a class="sp-link" href="https://www.wikidata.org/wiki/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer">${esc(id)}</a>`
+      ).join(', ');
+      chips.push(stationChip('Wikidata', links));
+    }
+    const commons = asList(osm.wikimedia_commons);
+    if (commons.length) {
+      const links = commons.map(entry => {
+        const label = String(entry).replace(/^(File|Category):/i, '').replace(/_/g, ' ');
+        return `<a class="sp-link" href="https://commons.wikimedia.org/wiki/${encodeURIComponent(entry)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
+      }).join(', ');
+      chips.push(stationChip('Wikimedia', links));
+    }
+    const wikipedia = asList(osm.wikipedia);
+    if (wikipedia.length) {
+      const links = wikipedia.map(entry => {
+        const href = wikipediaHref(entry);
+        const label = stationWikiLabel(entry);
+        return href
+          ? `<a class="sp-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`
+          : esc(label);
+      }).join(', ');
+      chips.push(stationChip('Wikipedia', links));
+    }
 
     return `
-      <div class="popup-station">
-        <span class="popup-kind kind-station">Station area</span>
-        <div class="popup-title">${esc(station.name)}</div>
-        ${lineText ? `<div class="popup-muted">${esc(lineText)}</div>` : ''}
-        <div class="sp-moves">${body}</div>
-        <button type="button" class="popup-track popup-station-more" data-station-more="${esc(station.id)}">More information</button>
+      <div class="sp-osm-row">
+        <div class="sp-osm-id" title="OpenStreetMap ${esc(osmType)} ID">
+          <span class="sp-osm-type" aria-label="OSM ${esc(osmType)}">${osmTypeIcon(osmType)}</span>
+          <code class="sp-osm-code">${esc(osmId)}</code>
+        </div>
+        <a class="sp-osm-btn" href="${esc(viewUrl)}" target="_blank" rel="noopener noreferrer" title="View source">View</a>
+        <a class="sp-osm-btn" href="${esc(editUrl)}" target="_blank" rel="noopener noreferrer" title="Edit source">Edit</a>
+      </div>
+      ${photo}
+      <div class="sp-chips">${chips.join(' ')}</div>`;
+  }
+
+  function stationPopupHtml(station, state) {
+    const osm = state && state.osm;
+    const detailLines = state && state.detail && Array.isArray(state.detail.lines)
+      ? state.detail.lines
+      : [];
+    let body = '';
+    if (osm) {
+      body = stationOsmHtml(osm);
+    } else if (state && state.osmDone) {
+      body = `<div class="sp-osm-state error">${esc(state.osmError || 'OpenStreetMap details are unavailable for this station right now.')}</div>`;
+    } else {
+      body = '<div class="sp-osm-state">Loading OpenStreetMap details&hellip;</div>';
+    }
+    if (state && state.detailError && !detailLines.length) {
+      body += `<div class="sp-osm-state error">${esc(state.detailError)}</div>`;
+    }
+    const routes = stationPopupRoutes(osm, detailLines, station);
+    return `
+      <div class="popup-station sp-station">
+        <div class="sp-eyebrow">Station</div>
+        <button type="button" class="sp-name" data-station-more="${esc(station.id)}" title="Open station details and live trains">${esc(station.name)}</button>
+        ${body}
+        ${stationRoutesHtml(routes)}
       </div>`;
   }
 
   function openStationPopup(station, latlng) {
     const seq = ++popupSeq;
-    const popup = L.popup(popupOptions(300))
+    const cachedOsm = osmCache.get(station.id) || null;
+    const state = {
+      detail: detail && detail.station && detail.station.id === station.id ? detail : null,
+      osm: cachedOsm,
+      osmDone: !!cachedOsm,
+      osmError: null,
+      detailDone: false,
+      detailError: null
+    };
+    let lastHtml = stationPopupHtml(station, state);
+    const popup = L.popup(Object.assign(popupOptions(240), { className: 'sp-leaflet-popup' }))
       .setLatLng(latlng)
-      .setContent(stationPopupHtml(station, null, 'loading'));
-
+      .setContent(lastHtml);
     map.openPopup(popup);
 
-    fetch(`/api/stations/${encodeURIComponent(station.id)}/summary`, { cache: 'no-store' })
+    const syncAfterPhoto = () => {
+      const img = popup.getElement()?.querySelector('.sp-photo');
+      if (!img || img.complete) return;
+      const sync = () => {
+        if (seq === popupSeq && map.hasLayer(popup)) popup.update();
+      };
+      img.addEventListener('load', sync, { once: true });
+      img.addEventListener('error', sync, { once: true });
+    };
+    syncAfterPhoto();
+
+    const refresh = () => {
+      if (seq !== popupSeq || !map.hasLayer(popup)) return;
+      const html = stationPopupHtml(station, state);
+      if (html === lastHtml) return;
+      lastHtml = html;
+      popup.setContent(html);
+      popup.update();
+      syncAfterPhoto();
+    };
+
+    fetch(`/api/stations/${encodeURIComponent(station.id)}`, { cache: 'no-store' })
       .then(async response => {
         const payload = await response.json().catch(() => ({}));
         return { ok: response.ok, status: response.status, payload };
       })
       .then(({ ok, status, payload }) => {
-        if (seq !== popupSeq || !map.hasLayer(popup)) return;
-        if (!ok) throw new Error(payload.message || `Server returned ${status}`);
-        popup.setContent(stationPopupHtml(station, payload, 'ok'));
-        popup.update();
+        if (seq !== popupSeq) return;
+        if (ok) state.detail = payload;
+        else state.detailError = payload.message || `Server returned ${status}`;
+        state.detailDone = true;
+        refresh();
       })
       .catch(err => {
-        if (seq !== popupSeq || !map.hasLayer(popup)) return;
-        popup.setContent(stationPopupHtml(station, null, 'error', err.message));
-        popup.update();
+        if (seq !== popupSeq) return;
+        state.detailError = err.message || 'Station details are unavailable.';
+        state.detailDone = true;
+        refresh();
       });
+
+    if (!cachedOsm) {
+      fetch(`/api/stations/${encodeURIComponent(station.id)}/osm`, { cache: 'no-store' })
+        .then(async response => {
+          const payload = await response.json().catch(() => ({}));
+          return { ok: response.ok, status: response.status, payload };
+        })
+        .then(({ ok, status, payload }) => {
+          if (seq !== popupSeq) return;
+          const osm = payload.osm || null;
+          state.osm = osm;
+          state.osmDone = true;
+          if (ok && osm) osmCache.set(station.id, osm);
+          else if (!ok) state.osmError = payload.message || `Server returned ${status}`;
+          refresh();
+        })
+        .catch(err => {
+          if (seq !== popupSeq) return;
+          state.osmError = err.message || 'OpenStreetMap details are unavailable.';
+          state.osmDone = true;
+          refresh();
+        });
+    }
   }
 
   document.addEventListener('click', event => {

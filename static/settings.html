@@ -224,7 +224,7 @@
       <div class="setting-row">
         <div class="setting-label">
           <strong>Station areas</strong>
-          <span>Glowing pill-shaped station areas aligned to the tracks appear from zoom 11, with last, current and next trains in the popup. Station search still works when hidden.</span>
+          <span>Glowing pill-shaped station areas aligned to the tracks appear from zoom 11, opening an OpenRailwayMap-style station card with OSM details, routes and a button for live trains. Station search still works when hidden.</span>
         </div>
         <label class="switch">
           <input type="checkbox" id="mapStationsToggle" checked>
@@ -321,9 +321,20 @@
     <section class="settings-card" aria-labelledby="changelogTitle">
       <div class="settings-card-head">
         <h2 id="changelogTitle">Changelog</h2>
-        <span class="settings-card-note">Latest: v0.9.6-alpha</span>
+        <span class="settings-card-note">Latest: v0.9.7-alpha</span>
       </div>
       <div class="changelog">
+        <div class="changelog-entry">
+          <div class="changelog-entry-head">
+            <strong class="changelog-version">0.9.7-alpha</strong>
+            <span class="changelog-date">23 December 2026</span>
+          </div>
+          <ul>
+            <li>Station popups now use the OpenRailwayMap station card: dark 240px card, OSM node/way/relation icon, monospace ID with View/Edit links, full-width photo with attribution, and rounded Type, State, References, Operator, Network, Wikidata and Wikipedia chips.</li>
+            <li>Routes list built from OpenRailwayMap route relations with exact counts, duplicate and variant labels, coloured dots and scrolling; click the station name to open the live station panel.</li>
+            <li><code>/api/stations/&lt;id&gt;/osm</code> now includes cached <code>station_routes</code> with labels, colours and relation IDs.</li>
+          </ul>
+        </div>
         <div class="changelog-entry">
           <div class="changelog-entry-head">
             <strong class="changelog-version">0.9.6-alpha</strong>
@@ -502,7 +513,7 @@
         <h2 id="aboutTitle">About</h2>
       </div>
       <div class="about-grid">
-        <div><span>Version</span><strong id="aboutVersion">v0.9.6-alpha</strong></div>
+        <div><span>Version</span><strong id="aboutVersion">v0.9.7-alpha</strong></div>
         <div><span>Visitors</span><strong id="aboutVisitors">—</strong></div>
         <div><span>Project</span><a href="https://github.com/tx-bers/OpenRailsNSW" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div>
         <div><span>API docs</span><a href="https://github.com/tx-bers/OpenRailsNSW/blob/main/API.md" target="_blank" rel="noopener noreferrer">API.md ↗</a></div>

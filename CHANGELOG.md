@@ -3,6 +3,30 @@
 All notable changes to **OpenRailsNSW** are recorded here. The project is in alpha, so
 versions use the `0.x.y-alpha` format and may include breaking changes.
 
+## [0.9.7-alpha] - 23 December 2026
+
+### Changed
+
+- **OpenRailwayMap-style station popup**: station areas now open a dark 240px station card
+  matching OpenRailwayMap's design, with the `Station` label, station name button, OSM
+  node/way/relation type icon, monospace OSM id, blue outlined View/Edit links, full-width
+  Wikimedia photo with attribution and rounded inline chips for Type, State, References,
+  Operator/Owner, Network, Wikidata, Wikipedia and Wikimedia Commons (values such as `train`
+  and `present` in lowercase).
+- **Route relations in station popups**: the routes list is built from OpenRailwayMap route
+  relations, keeping duplicate and variant labels with their exact counts and coloured dots
+  (for example Parramatta 16, Strathfield 30, Wentworthville 4) in a scrollable list, and falls
+  back to timetable lines when route relations are unavailable.
+- Clicking a station name opens the station side panel with live trains and timetable
+  information; station popups no longer embed last/current/next rows.
+- Light theme overrides for the station card, chips and links.
+
+### Added
+
+- `GET /api/stations/<station_id>/osm` now returns `station_routes` (`label`, `color`,
+  `route_id`) from the OpenRailwayMap station feature API, cached with the station record for
+  24 hours.
+
 ## [0.9.6-alpha] - 22 December 2026
 
 ### Changed

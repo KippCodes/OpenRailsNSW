@@ -4,7 +4,7 @@
 
 ## About
 
-OpenRailsNSW displays live train positions across the Sydney rail network using Transport for NSW GTFS Realtime data. Current version: **0.9.6-alpha**.
+OpenRailsNSW displays live train positions across the Sydney rail network using Transport for NSW GTFS Realtime data. Current version: **0.9.7-alpha**.
 
 Live website: https://krsrv.tail416182.ts.net/
 
@@ -33,8 +33,8 @@ Live website: https://krsrv.tail416182.ts.net/
 - `/api/status` — feed status and version.
 - `/api/stations` — list of stations.
 - `/api/stations/<id>` - station details, upcoming trains and alerts.
-- `/api/stations/<id>/osm` - OpenStreetMap / OpenRailwayMap metadata, references and photo for a station.
-- `/api/stations/<id>/summary` - last, current and next train at a station for the map station-area popup.
+- `/api/stations/<id>/osm` - OpenStreetMap / OpenRailwayMap metadata, route relations, references and photo for a station.
+- `/api/stations/<id>/summary` - last, current and next train at a station.
 - `/api/stats` - website visitors, page views and today's totals.
 - `/api/stats/badge` - shields.io badge data for the visitor counter.
 - `/api/infrastructure` - maintenance-centre polygons and level crossings for the map, with a `yard` flag on rail-yard crossings.
@@ -54,8 +54,9 @@ Live website: https://krsrv.tail416182.ts.net/
 The site has three pages: the live map at `/`, the TripLists-style network timetable at
 `/timetable` (station autocomplete, run/set/carriage/line filters, result cards and a full
 calling-pattern dialog), and heritage events plus active runs at `/events`. The map includes clean amber
-capsule station areas aligned to the tracks (click for the last, current and next train, then
-open the station panel),
+capsule station areas aligned to the tracks (click for an OpenRailwayMap-style station card with
+OSM ID links, photo, tags and route relations, then click the station name for live trains and
+the station panel),
 glowing maintenance-centre polygons, and road/pedestrian level crossings from OpenStreetMap
 and Transport for NSW with related crossings grouped into glowing red regions and one combined
 popup. A settings page at `/settings` holds themes,

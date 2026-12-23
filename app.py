@@ -55,7 +55,7 @@ ALERT_REFRESH_SECONDS = max(30, int(os.getenv("ALERT_REFRESH_SECONDS", "60")))
 STATIC_RETRY_SECONDS = 300
 UPCOMING_ALERT_WINDOW = 72 * 3600
 
-APP_VERSION = "0.9.6-alpha"
+APP_VERSION = "0.9.7-alpha"
 BASE_DIR = Path(__file__).resolve().parent
 ANALYTICS_DB = Path(os.getenv("ANALYTICS_DB", BASE_DIR / "data" / "analytics.db"))
 INFRASTRUCTURE_FILE = BASE_DIR / "static" / "infrastructure.json"
@@ -71,6 +71,10 @@ OPERATOR_COLOURS = {
 }
 OPERATOR_ORDER = ["Sydney Trains", "NSW Trains", "Sydney Metro", "Non-revenue", "Other operators"]
 ORM_FACILITY_URL = "https://openrailwaymap.app/api/facility"
+ORM_FEATURE_URL = (
+    "https://openrailwaymap.app/api/feature/openrailwaymap_stations/"
+    "standard_railway_text_stations"
+)
 OVERPASS_ENDPOINTS = (
     "https://overpass.openstreetmap.fr/api/interpreter",
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
@@ -2212,6 +2216,65 @@ def _openrailwaymap_station(station):
     )
 
 
+def _openrailwaymap_station_routes(record):
+    """Route relation labels and colours for a station from OpenRailwayMap."""
+    if not isinstance(record, dict):
+        return []
+    osm_type = _osm_type_word(record.get("osm_type")) or str(
+        record.get("osm_type") or ""
+    ).lower()
+    osm_id = str(record.get("osm_id") or "").strip()
+    if not osm_type or not osm_id:
+        return []
+    station_type = str(record.get("station") or "train").strip().lower()
+    feature = str(record.get("feature") or "station").strip().lower()
+    candidates = []
+    for token in (station_type, "train"):
+        candidate = f"{osm_type}-{osm_id}-{token}-{token}-{feature}"
+        if candidate not in candidates:
+            candidates.append(candidate)
+    for feature_id in candidates:
+        try:
+            response = requests.get(
+                f"{ORM_FEATURE_URL}/{quote(feature_id, safe='')}",
+                params={"lang": "en"},
+                headers={
+                    "User-Agent": f"OpenRailsNSW/{APP_VERSION} (station routes)",
+                    "Referer": "https://openrailwaymap.app/",
+                },
+                timeout=8,
+            )
+            if response.status_code == 404:
+                continue
+            response.raise_for_status()
+            payload = response.json() or {}
+        except Exception:
+            return []
+        properties = payload.get("properties") if isinstance(payload, dict) else None
+        raw_routes = (
+            properties.get("station_routes") if isinstance(properties, dict) else None
+        )
+        if not isinstance(raw_routes, list):
+            return []
+        routes = []
+        for item in raw_routes:
+            if not isinstance(item, dict):
+                continue
+            label = str(item.get("label") or "").strip()
+            if not label:
+                continue
+            color = str(item.get("color") or "").strip()
+            if not re.match(r"^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$", color, re.I):
+                color = ""
+            routes.append({
+                "label": label,
+                "color": color,
+                "route_id": str(item.get("route_id") or ""),
+            })
+        return routes
+    return []
+
+
 def _overpass_station(station):
     """Lookup station tags from OpenStreetMap via Overpass."""
     try:
@@ -2298,6 +2361,7 @@ def _station_osm_payload(station, force=False):
         record["photo"] = _osm_wiki_photo(
             record.get("wikipedia"), record.get("image")
         )
+        record["station_routes"] = _openrailwaymap_station_routes(record)
     entry = {
         "fetched_at": now,
         "osm": record,
@@ -5640,7 +5704,7 @@ def station_detail(station_id):
 
 @app.get("/api/stations/<station_id>/summary")
 def station_summary(station_id):
-    """Last, current and next train at a station for the map popup."""
+    """Last, current and next train at a station for the summary endpoint."""
     unavailable = _stations_unavailable()
     if unavailable:
         return unavailable

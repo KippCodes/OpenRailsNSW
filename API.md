@@ -143,7 +143,7 @@ Each **alert** has: `id`, `header`, `description`, `url`, `cause`, `effect`, `ac
 
 ### `GET /api/stations/<station_id>/summary`
 
-Lightweight station overview used by the map's station-area popup. Returns the station
+Lightweight station overview for API consumers. Returns the station
 identity, line names and three movement items (`last`, `current`, `next`), each `null` when no
 matching active trip exists. Movements are computed from every active trip's live offset and
 full static calling pattern, so a train that has only just left still appears as the last
@@ -170,8 +170,11 @@ The response carries `Cache-Control: no-store`. Unknown station ids return `404`
 
 Returns OpenStreetMap / OpenRailwayMap enrichment for a station. The server first asks
 OpenRailwayMap's facility API and falls back to the Overpass API, then tries Wikipedia for a
-photo. Successful records are cached in memory for 24 hours; negative results are cached
-for 10 minutes. Pass `?refresh=1` to bypass the cache for a retry.
+photo. When the facility matches an OpenRailwayMap station feature, the response also includes
+`station_routes`: the route relations serving the station, with their display label (including
+variants and duplicates), hex colour and OSM relation id. Successful records are cached in
+memory for 24 hours; negative results are cached for 10 minutes. Pass `?refresh=1` to bypass
+the cache for a retry.
 
 ```json
 {
@@ -203,7 +206,10 @@ for 10 minutes. Pass `?refresh=1` to bypass the cache for a retry.
     "source": "OpenRailwayMap / OpenStreetMap",
     "view_url": "https://www.openstreetmap.org/way/679354513",
     "edit_url": "https://www.openstreetmap.org/edit?editor=id&way=679354513",
-    "photo": "https://commons.wikimedia.org/wiki/Special:FilePath/..."
+    "photo": "https://commons.wikimedia.org/wiki/Special:FilePath/...",
+    "station_routes": [
+      { "label": "Central to Dulwich Hill", "color": "#BE1622", "route_id": "964748" }
+    ]
   },
   "cached": false
 }
@@ -318,7 +324,8 @@ The map uses OpenRailwayMap raster tiles from
 `https://tiles.openrailwaymap.org/{style}/{z}/{x}/{y}.png`, with styles `standard`,
 `maxspeed`, `signals`, `electrification` and `gauge`. Operator and Line colours modes use
 the `standard` base under muted CSS filters and local route overlays. Station stop info
-uses `GET /api/stations/<station_id>/osm` for OpenStreetMap metadata and photos.
+uses `GET /api/stations/<station_id>/osm` for OpenStreetMap metadata, OpenRailwayMap route
+relations and photos.
 
 ## Heritage events API
 
@@ -679,7 +686,7 @@ Errors return `ok: false` with a short `message`, and `429` when the client is r
 - Live feed refresh interval: 15 seconds.
 - Vehicle positions come from Transport for NSW.
 - Station arrivals refresh every 20 seconds and alerts every 60 seconds.
-- Station area popups request `GET /api/stations/<station_id>/summary` on demand with no caching.
+- Station area popups request `GET /api/stations/<station_id>/osm` (cached for 24 hours); clicking a station name opens the live station panel, which requests `GET /api/stations/<station_id>` on demand. `GET /api/stations/<station_id>/summary` remains available with no caching.
 - Timetable information comes from static GTFS data, reloaded once a day.
 - Infrastructure layers come from OpenStreetMap and Transport for NSW Open Data, bundled in `static/infrastructure.json` and cached for one hour; crossing groups are computed in the browser.
 

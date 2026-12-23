@@ -2714,47 +2714,177 @@ html[data-theme="light"] .infra-tooltip.tip-crossing-group { border-color: #d943
 html[data-theme="light"] .popup-kind.kind-station { border-color: #d9a03a; color: #8a5a00; }
 html[data-theme="light"] .popup-kind.kind-crossing-group { border-color: #dc6b70; color: #9c2026; }
 
-/* Station area popup: last / current / next train. */
-.popup-station .popup-title { margin-bottom: 2px; }
-.sp-moves { display: grid; gap: 6px; margin: 9px 0 10px; }
-.sp-move {
-  padding: 8px 9px;
-  border: 1px solid #253344;
-  border-left: 3px solid #3a4d61;
-  border-radius: 8px;
-  background: #141e29;
+/* Station area popup: OpenStreetMap / OpenRailwayMap style station card. */
+.sp-leaflet-popup .leaflet-popup-content-wrapper {
+  background: #212529;
+  color: #dee2e6;
+  border-radius: 3px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15), 0 4px 14px rgba(0, 0, 0, 0.35);
+  padding: 0;
 }
-.sp-move-current { border-left-color: #a9df57; background: #17221b; }
-.sp-move-next { border-left-color: #ffb020; }
-.sp-move-last { border-left-color: #5d6c7c; opacity: 0.94; }
-.sp-move.is-empty { border-left-color: #344453; background: #121a23; opacity: 1; }
-.sp-move-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 4px; }
-.sp-move-label { color: #8fa0b1; font-size: 9px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
-.sp-move-when { color: #cbd6e1; font-size: 10px; font-weight: 700; white-space: nowrap; }
-.sp-move-current .sp-move-when { color: #b7e877; }
-.sp-move-next .sp-move-when { color: #ffc86b; }
-.sp-move-main { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.sp-move-dest { font-size: 12px; font-weight: 700; color: #eaf1f7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sp-move-meta { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; color: #8797a8; font-size: 10px; }
-.sp-move-empty { color: #7d8d9e; font-size: 11px; line-height: 1.4; }
-.sp-state { padding: 9px 4px; color: #8797a8; font-size: 11px; text-align: center; }
-.sp-state.error { color: #f0a6a6; }
-.popup-station-more { margin-top: 2px; }
+.sp-leaflet-popup .leaflet-popup-tip { background: #212529; box-shadow: none; }
+.sp-leaflet-popup .leaflet-popup-content {
+  margin: 15px 10px;
+  width: 220px !important;
+  font-family: "Helvetica Neue", Arial, Helvetica, sans-serif;
+  font-size: 12px;
+  line-height: 20px;
+}
+.sp-leaflet-popup .leaflet-popup-close-button {
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: #fff;
+  font-size: 18px;
+  line-height: 18px;
+  text-align: center;
+}
+.sp-leaflet-popup .leaflet-popup-close-button:hover { color: #fff; background: transparent; }
+.popup-station { color: inherit; }
+.sp-eyebrow {
+  margin: 0 0 8px;
+  color: #dee2e6;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.sp-name {
+  display: block;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #dee2e6;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: left;
+  cursor: pointer;
+}
+.sp-name:hover,
+.sp-name:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+.sp-osm-row { display: flex; align-items: stretch; height: 33px; margin: 0 0 8px; }
+.sp-osm-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid #6c757d;
+  border-radius: 4px 0 0 4px;
+  background: transparent;
+  color: #6c757d;
+}
+.sp-osm-type { flex: none; width: 22.4px; height: 22.4px; }
+.sp-osm-type svg { display: block; width: 100%; height: 100%; }
+.sp-osm-code {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #e685b5;
+  font-family: SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 12.25px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sp-leaflet-popup .sp-osm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-left: -1px;
+  padding: 4px 8px;
+  border: 1px solid #0d6efd;
+  border-radius: 0;
+  background: transparent;
+  color: #0d6efd;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-decoration: none;
+}
+.sp-leaflet-popup .sp-osm-btn:last-child { border-radius: 0 4px 4px 0; }
+.sp-leaflet-popup .sp-osm-btn:hover,
+.sp-leaflet-popup .sp-osm-btn:focus-visible { background: #0d6efd; color: #fff; }
+.sp-photo-link { position: relative; display: block; margin: 0 -10px 16px; background: #16191c; line-height: 0; }
+.sp-photo { display: block; width: 100%; height: auto; }
+.sp-photo-copy {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  padding: 0 5px;
+  background: rgba(0, 0, 0, 0.5);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 20px;
+}
+.sp-chips { margin: 0 0 8px; font-size: 16px; line-height: 19.2px; }
+.sp-chip {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0.35em 0.65em;
+  border-radius: 6px;
+  background: #f8f9fa;
+  color: #000;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1;
+  text-align: center;
+  white-space: normal;
+  vertical-align: baseline;
+  overflow-wrap: anywhere;
+}
+.sp-chip strong { font-weight: 700; }
+.sp-leaflet-popup .sp-link { color: #6ea8fe; text-decoration: underline; }
+.sp-leaflet-popup .sp-link:hover,
+.sp-leaflet-popup .sp-link:focus-visible { color: #8bb9fe; }
+.sp-routes-block { font-size: 12px; line-height: 20px; color: #dee2e6; }
+.sp-routes-title { font-weight: 700; }
+.sp-routes {
+  margin: 0 -10px;
+  padding: 0;
+  list-style: none;
+  max-height: 120px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.sp-route { padding: 0 10px 5px; }
+.sp-route-dot {
+  display: inline-block;
+  width: 0.75em;
+  height: 0.75em;
+  margin-right: 0.4rem;
+  border-radius: 0.6rem;
+  vertical-align: baseline;
+  box-shadow: 0 0 1px 1px #333;
+  line-height: 1rem;
+  box-sizing: border-box;
+}
+.sp-route-name { overflow-wrap: anywhere; }
+.sp-osm-state { padding: 14px 0 10px; color: #adb5bd; font-size: 12px; text-align: center; }
+.sp-osm-state.error { color: #f1aeb5; text-align: left; }
 
-html[data-theme="light"] .sp-move { background: #f6f9fb; border-color: #dbe4eb; }
-html[data-theme="light"] .sp-move-current { background: #f0f8ea; border-left-color: #6ca52a; }
-html[data-theme="light"] .sp-move-next { border-left-color: #d99a1c; }
-html[data-theme="light"] .sp-move-last { border-left-color: #b6c3cf; }
-html[data-theme="light"] .sp-move.is-empty { background: #f6f9fb; }
-html[data-theme="light"] .sp-move-label,
-html[data-theme="light"] .sp-move-meta { color: #6b7b89; }
-html[data-theme="light"] .sp-move-when { color: #34434f; }
-html[data-theme="light"] .sp-move-current .sp-move-when { color: #3f7d16; }
-html[data-theme="light"] .sp-move-next .sp-move-when { color: #8a5a00; }
-html[data-theme="light"] .sp-move-dest { color: #172430; }
-html[data-theme="light"] .sp-move-empty,
-html[data-theme="light"] .sp-state { color: #647484; }
-html[data-theme="light"] .sp-state.error { color: #a13a3a; }
+html[data-theme="light"] .sp-leaflet-popup .leaflet-popup-content-wrapper,
+html[data-theme="light"] .sp-leaflet-popup .leaflet-popup-tip { background: #f8f9fa; color: #212529; }
+html[data-theme="light"] .sp-leaflet-popup .leaflet-popup-close-button { color: #212529; }
+html[data-theme="light"] .sp-eyebrow,
+html[data-theme="light"] .sp-name,
+html[data-theme="light"] .sp-routes-block { color: #212529; }
+html[data-theme="light"] .sp-osm-id { border-color: #6c757d; color: #6c757d; }
+html[data-theme="light"] .sp-osm-code { color: #d63384; }
+html[data-theme="light"] .sp-chip { background: #e9ecef; color: #000; }
+html[data-theme="light"] .sp-leaflet-popup .sp-link { color: #0d6efd; }
+html[data-theme="light"] .sp-leaflet-popup .sp-link:hover { color: #0a58ca; }
+html[data-theme="light"] .sp-route-dot { box-shadow: 0 0 1px 1px rgba(0, 0, 0, 0.35); }
 
 /* Crossing group popup. */
 .popup-crossing-group .popup-title { margin-bottom: 2px; }
@@ -2792,7 +2922,6 @@ html[data-theme="light"] .popup-tag dd { color: #26333f; }
 
 @media (max-width: 760px) {
   .popup-crossing-list { max-height: 42vh; }
-  .sp-moves { gap: 5px; }
 }
 
 /* Leaflet focuses clicked SVG paths; hide the browser's bounding-box focus ring. */
