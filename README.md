@@ -15,7 +15,11 @@ OpenRailsNSW is a web-based railway tracking platform that displays live Sydney 
 
 🌐 **Live website:** https://krsrv.tail416182.ts.net/
 
-![OpenRailsNSW live map](docs/screenshot.jpg)
+![OpenRailsNSW live map with a station panel open](docs/screenshot.jpg)
+
+| Live network map | Timetable |
+| --- | --- |
+| ![OpenRailsNSW live map](docs/screenshot-map.jpg) | ![OpenRailsNSW timetable](docs/screenshot-timetable.jpg) |
 
 ## Features
 
