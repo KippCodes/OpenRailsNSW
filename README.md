@@ -20,6 +20,8 @@ OpenRailsNSW is a web-based railway tracking platform that displays live Sydney 
 | Live network map | Timetable |
 | --- | --- |
 | ![OpenRailsNSW live map](docs/screenshot-map.jpg) | ![OpenRailsNSW timetable](docs/screenshot-timetable.jpg) |
+| Mobile station panel | Mobile map |
+| ![OpenRailsNSW mobile station panel](docs/screenshot-mobile.jpg) | ![OpenRailsNSW mobile map](docs/screenshot-mobile-map.jpg) |
 
 ## Features
 
