@@ -4276,7 +4276,8 @@ def events_page():
 
 @app.get("/api/vehicles")
 def vehicles():
-    data = get_vehicle_data()
+    force = str(request.args.get("refresh") or "").lower() in ("1", "true", "yes")
+    data = get_vehicle_data(force=force)
     return jsonify({**data, "refresh_seconds": REFRESH_SECONDS})
 
 
@@ -4953,7 +4954,9 @@ def run_end(event_id):
             end = _compose_epoch(day, parsed_end[0], parsed_end[1])
             if start and end <= start:
                 end += 86400
-    if end is None or end > now:
+        else:
+            end = now
+    else:
         end = now
 
     updates = {"run_state": "completed", "ends_at": end}

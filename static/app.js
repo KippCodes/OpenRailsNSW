@@ -376,8 +376,10 @@ function markerIcon(v) {
 
 
 function formatSpeed(speed) {
-  return Number.isFinite(Number(speed))
-    ? `${(Number(speed) * 3.6).toFixed(1)} km/h`
+  if (speed == null || speed === '') return 'Unavailable';
+  const value = Number(speed);
+  return Number.isFinite(value)
+    ? `${(value * 3.6).toFixed(1)} km/h`
     : 'Unavailable';
 }
 
@@ -974,8 +976,8 @@ function buildCrossingLayers() {
     crossingsCount.textContent = String(features.length);
     const roadCount = features.filter(f => (f.properties || {}).kind !== 'pedestrian').length;
     const pedestrianCount = features.length - roadCount;
-    crossingsCount.title = `${roadCount} road ? ${pedestrianCount} pedestrian ? ${crossingGroups.length} mapped crossing areas` +
-      (hidden ? ` ? ${hidden} yard crossings hidden` : '');
+    crossingsCount.title = `${roadCount} road · ${pedestrianCount} pedestrian · ${crossingGroups.length} mapped crossing areas` +
+      (hidden ? ` · ${hidden} yard crossings hidden` : '');
   }
 
   applyInfrastructureLayers();
@@ -1033,8 +1035,8 @@ function renderInfrastructure(data) {
   if (hint) {
     const generated = infraText(data.generated_at);
     hint.textContent = generated
-      ? `Sources: OpenStreetMap ? Transport for NSW ? updated ${generated}`
-      : 'Sources: OpenStreetMap ? Transport for NSW';
+      ? `Sources: OpenStreetMap · Transport for NSW · updated ${generated}`
+      : 'Sources: OpenStreetMap · Transport for NSW';
   }
 
   applyInfrastructureLayers();
@@ -2040,6 +2042,11 @@ const trainGroups = {
   regional: ['P', 'X', 'R']
 };
 
+function categoryMatches(category, code) {
+  if (category === code) return true;
+  return category.startsWith(code) && /^\d/.test(category.slice(code.length));
+}
+
 function matchesTrainFilter(v, categoryCounts = null) {
   const category = String(v.vehicle_category_id || '').toUpperCase();
   const routeId = String(v.route_id || '');
@@ -2049,10 +2056,10 @@ function matchesTrainFilter(v, categoryCounts = null) {
   // Check individual codes / groups
   for (const f of selectedFilters) {
     if (trainGroups[f]) {
-      if (trainGroups[f].some(code => category.startsWith(code))) return true;
+      if (trainGroups[f].some(code => categoryMatches(category, code))) return true;
     }
     if (['AM', 'A', 'B', 'M', 'T', 'C', 'K', 'S', 'D', 'H', 'V', 'J', 'N', 'P', 'X', 'R'].includes(f)) {
-      if (category.startsWith(f)) return true;
+      if (categoryMatches(category, f)) return true;
     }
   }
 
@@ -2061,12 +2068,6 @@ function matchesTrainFilter(v, categoryCounts = null) {
   if (selectedFilters.has('heritage') && (routeName.includes('heritage') || setName.includes('heritage'))) return true;
   if (selectedFilters.has('inspection') && (category.startsWith('I') || routeName.includes('inspection') || setName.includes('inspection'))) return true;
   if (selectedFilters.has('freight') && (routeId.startsWith('RTTA') || routeName.includes('freight') || routeName.includes('non-revenue') || setName.includes('freight'))) return true;
-
-  // If none matched specifically but misc misc catches it:
-  if (!category && selectedFilters.size > 0) {
-    // If uncategorized, let freight/miscellaneous catch it if selected
-    if (selectedFilters.has('freight')) return true;
-  }
 
   return false;
 }
@@ -2094,18 +2095,22 @@ function renderVehicles(data) {
 
   const carriageFilter = $('carriageFilter');
 
-const carriages = [...new Set(
-  vehicles.map(v => v.carriages).filter(v => v != null)
-)].sort((a, b) => a - b);
+  const carriages = [...new Set(
+    vehicles.map(v => v.carriages).filter(v => v != null)
+  )].sort((a, b) => a - b);
 
-carriageFilter.innerHTML =
-  '<option value="all">All carriage counts</option>' +
-  carriages.map(c => `<option value="${c}">${c} cars</option>`).join('');
+  const carriageOptions =
+    '<option value="all">All carriage counts</option>' +
+    carriages.map(c => `<option value="${c}">${c} cars</option>`).join('');
+  if (carriageFilter.dataset.options !== carriageOptions) {
+    carriageFilter.innerHTML = carriageOptions;
+    carriageFilter.dataset.options = carriageOptions;
+  }
 
-carriageFilter.value = carriages.map(String).includes(selectedCarriages)
-  ? selectedCarriages : 'all';
+  carriageFilter.value = carriages.map(String).includes(selectedCarriages)
+    ? selectedCarriages : 'all';
 
-selectedCarriages = carriageFilter.value;
+  selectedCarriages = carriageFilter.value;
 
 const visibleVehicles = vehicles.filter(v =>
   matchesTrainFilter(v) &&
@@ -2177,7 +2182,7 @@ const matchesSet = matchesTrainFilter(v);
     }
   });
 
-  $('vehicleList').innerHTML = visibleVehicles.length
+  const listHtml = visibleVehicles.length
     ? visibleVehicles.map(v => `
       <div class="vehicle-item ${selectedId === String(v.id) ? 'active' : ''}"
            data-id="${esc(v.id)}">
@@ -2204,10 +2209,19 @@ const matchesSet = matchesTrainFilter(v);
     `).join('')
     : `<div class="empty-list">No vehicle positions available.</div>`;
 
-  document.querySelectorAll('.vehicle-item').forEach(el => {
-    el.addEventListener('click', () => selectVehicle(el.dataset.id));
-  });
+  const list = $('vehicleList');
+  if (list.dataset.html !== listHtml) {
+    const scrollTop = list.scrollTop;
+    list.innerHTML = listHtml;
+    list.dataset.html = listHtml;
+    list.scrollTop = scrollTop;
+  }
 }
+
+$('vehicleList').addEventListener('click', event => {
+  const item = event.target.closest('.vehicle-item');
+  if (item) selectVehicle(item.dataset.id);
+});
 
 async function loadVehicles(force = false) {
   try {
@@ -2246,15 +2260,15 @@ function updateFilterCountsAndLabel(vehicles) {
       const rname = String(v.route_name || '').toLowerCase();
       const sname = String(v.set_name || '').toLowerCase();
       if (trainGroups[code]) {
-        return trainGroups[code].some(c => cat.startsWith(c));
+        return trainGroups[code].some(c => categoryMatches(cat, c));
       }
       if (['AM', 'A', 'B', 'M', 'T', 'C', 'K', 'S', 'D', 'H', 'V', 'J', 'N', 'P', 'X', 'R'].includes(code)) {
-        return cat.startsWith(code);
+        return categoryMatches(cat, code);
       }
       if (code === 'indianPacific') return rid.includes('IP') || rname.includes('indian pacific') || sname.includes('indian pacific');
       if (code === 'heritage') return rname.includes('heritage') || sname.includes('heritage');
       if (code === 'inspection') return cat.startsWith('I') || rname.includes('inspection') || sname.includes('inspection');
-      if (code === 'freight') return rid.startsWith('RTTA') || rname.includes('freight') || rname.includes('non-revenue') || sname.includes('freight') || (!cat && true);
+      if (code === 'freight') return rid.startsWith('RTTA') || rname.includes('freight') || rname.includes('non-revenue') || sname.includes('freight');
       return false;
     }).length;
   }

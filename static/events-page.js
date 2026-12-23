@@ -254,9 +254,6 @@
     }
     grid.innerHTML = state.events.map((event) => {
       const score = Number(event.interest_score || event.rating_effective || 0);
-      const media = event.image_url
-        ? `style="background-image:linear-gradient(180deg,#10192310,#101923e8),url('${esc(event.image_url)}')"`
-        : '';
       const meta = [];
       if (event.date_text) meta.push(`<span>📅 ${esc(event.date_text)}${event.time_text ? ' · ' + esc(event.time_text) : ''}</span>`);
       else if (event.starts_at) meta.push(`<span>📅 ${esc(formatDateTime(event.starts_at))}</span>`);
@@ -264,7 +261,7 @@
       if (event.fleet) meta.push(`<span>🚆 ${esc(event.fleet)}</span>`);
       return (
         `<article class="ev-card" data-event-id="${esc(event.id)}" tabindex="0" role="button" aria-label="Open ${esc(event.title)}">` +
-          `<div class="ev-media" ${media}>` +
+          `<div class="ev-media">` +
             `<span class="ev-cat">${esc(categoryLabel(event.category))}</span>` +
             (score ? `<span class="ev-score">${esc(score)}/10</span>` : '') +
           `</div>` +
@@ -277,6 +274,18 @@
         `</article>`
       );
     }).join('');
+    grid.querySelectorAll('.ev-card').forEach((card) => {
+      const event = state.events.find((item) => String(item.id) === card.dataset.eventId);
+      const media = card.querySelector('.ev-media');
+      if (event && event.image_url && media) {
+        media.style.backgroundImage = cssBackground(event.image_url);
+      }
+    });
+  }
+
+  function cssBackground(url) {
+    const safe = String(url || '').replace(/[\\"'\n\r]/g, (ch) => `\\${ch}`);
+    return `linear-gradient(180deg,#10192310,#101923e8),url("${safe}")`;
   }
 
   function openEvent(event) {
@@ -288,8 +297,7 @@
     if ($('evDialogMedia')) {
       if (event.image_url) {
         $('evDialogMedia').hidden = false;
-        $('evDialogMedia').style.backgroundImage =
-          `linear-gradient(180deg,#10192310,#101923e8),url('${event.image_url.replace(/'/g, "\\'")}')`;
+        $('evDialogMedia').style.backgroundImage = cssBackground(event.image_url);
       } else {
         $('evDialogMedia').hidden = true;
       }
@@ -411,7 +419,10 @@
     }
     if ($('runDate')) $('runDate').value = sydneyDateInput(run.starts_at);
     if ($('runStart')) $('runStart').value = sydneyTimeInput(run.starts_at);
-    if ($('runEndTime')) $('runEndTime').value = sydneyTimeInput(run.ends_at);
+    if ($('runEndTime')) {
+      $('runEndTime').value = sydneyTimeInput(run.ends_at);
+      $('runEndTime').dataset.dirty = '';
+    }
     if ($('runDuration')) $('runDuration').value = run.duration_minutes || '';
     if ($('runRating')) {
       $('runRating').value = run.rating_source === 'manual' && run.rating
@@ -535,7 +546,10 @@
       if (reason === null) return;
       url = `/api/runs/${id}/end`;
       body = { reason };
-      if ($('runEndTime') && $('runEndTime').value) body.end = $('runEndTime').value;
+      const endField = $('runEndTime');
+      if (endField && endField.value && endField.dataset.dirty === '1') {
+        body.end = endField.value;
+      }
     } else if (action === 'cancel') {
       const reason = window.prompt('Why is this run cancelled?', '');
       if (reason === null || !reason.trim()) return;
@@ -571,6 +585,12 @@
     } catch (err) {
       showToast('Could not reach the server.', true);
     }
+  }
+
+  if ($('runEndTime')) {
+    $('runEndTime').addEventListener('input', (event) => {
+      event.target.dataset.dirty = '1';
+    });
   }
 
   function quickEnd(id) {

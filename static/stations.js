@@ -5,7 +5,10 @@
   const MIN_MARKER_ZOOM = 11;
   const POLL_MS = 15000;
   const mapSettings = window.ORailsMapSettings ? window.ORailsMapSettings.read() : {};
-  const STATIONS_ENABLED = mapSettings.stations !== false;
+  function stationsEnabled() {
+    if (window.ORailsMapSettings) return window.ORailsMapSettings.read().stations !== false;
+    return mapSettings.stations !== false;
+  }
 
   // ---------- glowing station areas ----------
 
@@ -244,17 +247,19 @@
   }
 
   function syncStationLayer() {
-    const show = STATIONS_ENABLED && map.getZoom() >= MIN_MARKER_ZOOM;
+    const enabled = stationsEnabled();
+    const show = enabled && map.getZoom() >= MIN_MARKER_ZOOM;
     if (show && !map.hasLayer(stationLayer)) stationLayer.addTo(map);
     if (!show && map.hasLayer(stationLayer)) map.removeLayer(stationLayer);
     const legendStations = $('legendStations');
-    if (legendStations) legendStations.hidden = !STATIONS_ENABLED;
+    if (legendStations) legendStations.hidden = !enabled;
   }
 
   function buildAreas() {
     ensureStationPane();
     stationLayer.clearLayers();
     stationRegions.clear();
+    stationBearingCache.clear();
 
     stations.forEach(s => {
       const selected = s.id === openId;
