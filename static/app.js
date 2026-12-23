@@ -538,6 +538,81 @@ function showMapToast(message) {
   showMapToast.timer = window.setTimeout(() => toast.classList.remove('show'), 3200);
 }
 
+/* ---------------- Manual refresh rate limit ---------------- */
+
+const REFRESH_LIMIT = 3;
+const REFRESH_WINDOW_MS = 20000;
+const REFRESH_NOTICE_MS = 5000;
+const REFRESH_LIMIT_MESSAGE = 'HEY you, please wait 20 seconds before pressing the refresh button again, pressing the "refresh button" quickly can cause our api resources to be limited.';
+let refreshClickTimes = [];
+let refreshCooldownUntil = 0;
+let refreshNoticeTimer = null;
+let refreshCountdownTimer = null;
+
+function refreshWaitSeconds(now = Date.now()) {
+  return Math.max(0, Math.ceil((refreshCooldownUntil - now) / 1000));
+}
+
+function stopRefreshCountdown() {
+  if (refreshCountdownTimer) {
+    window.clearInterval(refreshCountdownTimer);
+    refreshCountdownTimer = null;
+  }
+}
+
+function hideRefreshLimitNotice() {
+  window.clearTimeout(refreshNoticeTimer);
+  refreshNoticeTimer = null;
+  stopRefreshCountdown();
+  const wrap = $('refreshLimitWrap');
+  if (wrap) {
+    wrap.classList.remove('show');
+    wrap.setAttribute('aria-hidden', 'true');
+  }
+}
+
+function updateRefreshLimitCountdown() {
+  const count = $('refreshLimitCount');
+  if (count) count.textContent = `${refreshWaitSeconds()}s`;
+}
+
+function showRefreshLimitNotice() {
+  const wrap = $('refreshLimitWrap');
+  const button = $('refreshBtn');
+  const message = $('refreshLimitMessage');
+  const count = $('refreshLimitCount');
+  if (!wrap) return;
+  if (message) message.textContent = REFRESH_LIMIT_MESSAGE;
+  if (button) wrap.style.top = `${button.offsetTop}px`;
+  if (count) count.textContent = `${refreshWaitSeconds()}s`;
+  wrap.classList.add('show');
+  wrap.setAttribute('aria-hidden', 'false');
+  updateRefreshLimitCountdown();
+  stopRefreshCountdown();
+  refreshCountdownTimer = window.setInterval(updateRefreshLimitCountdown, 250);
+  window.clearTimeout(refreshNoticeTimer);
+  refreshNoticeTimer = window.setTimeout(hideRefreshLimitNotice, REFRESH_NOTICE_MS);
+}
+
+function handleRefreshClick() {
+  const now = Date.now();
+  refreshClickTimes = refreshClickTimes.filter(time => now - time < REFRESH_WINDOW_MS);
+  if (now < refreshCooldownUntil || refreshClickTimes.length >= REFRESH_LIMIT) {
+    refreshCooldownUntil = now + REFRESH_WINDOW_MS;
+    showRefreshLimitNotice();
+    return;
+  }
+  refreshClickTimes.push(now);
+  if (refreshNoticeTimer || refreshCountdownTimer) hideRefreshLimitNotice();
+  loadVehicles(true);
+}
+
+window.addEventListener('resize', () => {
+  const wrap = $('refreshLimitWrap');
+  const button = $('refreshBtn');
+  if (wrap && button && wrap.classList.contains('show')) wrap.style.top = `${button.offsetTop}px`;
+});
+
 /* ---------------- Maintenance centres + level crossings ---------------- */
 
 const INFRA_STORAGE_KEY = 'orails.layers';
@@ -1452,7 +1527,7 @@ const MAP_ABOUT_CONTENT = {
       <div><span>Live positions</span><strong>Transport for NSW GTFS Realtime</strong></div>
       <div><span>Base map</span><strong>OSM Carto · OpenRailwayMap · NSW DCS</strong></div>
       <div><span>Station metadata</span><strong>OpenStreetMap · Wikipedia · Wikidata</strong></div>
-      <div><span>Version</span><strong>0.9.7-alpha</strong></div>
+      <div><span>Version</span><strong>0.9.8-alpha</strong></div>
     </div>
     <div class="map-about-links">
       <a href="/timetable">Network timetable ↗</a>
@@ -1464,6 +1539,13 @@ const MAP_ABOUT_CONTENT = {
   news: `
     <h2 id="mapAboutHeading">News</h2>
     <div class="map-about-news">
+      <article class="map-about-news-item">
+        <span class="map-about-version">v0.9.8-alpha</span>
+        <strong>Refresh button rate limit</strong>
+        <p>Pressing the map refresh button more than 3 times within 20 seconds pauses manual
+           refreshes and slides a notice out from behind the refresh button with a live countdown.
+           The notice stays for 5 seconds, then slips back behind the button.</p>
+      </article>
       <article class="map-about-news-item">
         <span class="map-about-version">v0.9.7-alpha</span>
         <strong>OpenRailwayMap-style station popups</strong>
@@ -2253,7 +2335,7 @@ $('recenterBtn').addEventListener('click', () => {
   map.setView([-33.8688, 151.2093], 12);
 });
 
-$('refreshBtn').addEventListener('click', () => loadVehicles(true));
+$('refreshBtn').addEventListener('click', handleRefreshClick);
 
 function updateFilterCountsAndLabel(vehicles) {
   const counts = {};
@@ -2350,7 +2432,7 @@ async function loadStats() {
     const visitors = Number(stats.visitors || 0);
     const label = visitors === 1 ? 'visitor' : 'visitors';
     $('siteStats').textContent =
-      `v${stats.version || '0.9.7-alpha'} · ${visitors.toLocaleString()} ${label}`;
+      `v${stats.version || '0.9.8-alpha'} · ${visitors.toLocaleString()} ${label}`;
   } catch (err) {
     // Stats are optional; keep the static version label on failure.
   }

@@ -2926,3 +2926,76 @@ html[data-theme="light"] .popup-tag dd { color: #26333f; }
 
 /* Leaflet focuses clicked SVG paths; hide the browser's bounding-box focus ring. */
 .leaflet-container .leaflet-interactive:focus { outline: none; }
+
+/* Manual refresh rate-limit notice: slips out from behind the refresh button. */
+.map-controls { position: absolute; z-index: 1010; }
+.map-controls button,
+.map-controls .layers-control { position: relative; z-index: 2; }
+.refresh-limit-wrap {
+  position: absolute;
+  top: 94px;
+  right: calc(100% - 10px);
+  width: min(330px, calc(100vw - 60px));
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(26px);
+  clip-path: inset(-26px -26px -26px calc(100% + 26px));
+  transition: transform .42s cubic-bezier(.22, .8, .32, 1), opacity .28s ease, clip-path .46s cubic-bezier(.22, .8, .32, 1);
+}
+.refresh-limit-wrap.show {
+  opacity: 1;
+  transform: translateX(0);
+  clip-path: inset(-26px -26px -26px -26px);
+}
+.refresh-limit-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 11px;
+  border: 1px solid #f0b232;
+  border-radius: 10px;
+  background: #111b26;
+  color: #eaf1f7;
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: left;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .55);
+}
+.refresh-limit-message { flex: 1; min-width: 0; }
+.refresh-limit-count {
+  flex: none;
+  min-width: 34px;
+  padding: 2px 6px;
+  border: 1px solid rgba(240, 178, 50, .55);
+  border-radius: 6px;
+  background: #3a2b0e;
+  color: #ffd166;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.35;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme="light"] .refresh-limit-notice {
+  background: #fff;
+  border-color: #d9a03a;
+  color: #2b3946;
+  box-shadow: 0 8px 24px rgba(23, 36, 48, .2);
+}
+html[data-theme="light"] .refresh-limit-count {
+  background: #fff3d6;
+  border-color: #e0b25a;
+  color: #8a5a00;
+}
+@media (max-width: 760px) {
+  .refresh-limit-wrap { top: 90px; width: min(300px, calc(100vw - 52px)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .refresh-limit-wrap {
+    transform: none;
+    clip-path: none;
+    transition: opacity .12s linear;
+  }
+  .refresh-limit-wrap.show { transform: none; clip-path: none; }
+}

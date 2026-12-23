@@ -238,7 +238,7 @@
 
       <div class="sidebar-footer">
         <span>OpenRailwayMap · OpenStreetMap data</span>
-        <span id="siteStats">OpenRailsNSW · v0.9.7-alpha</span>
+        <span id="siteStats">OpenRailsNSW · v0.9.8-alpha</span>
       </div>
     </aside>
 
@@ -303,6 +303,12 @@
         <button id="refreshBtn" title="Refresh vehicle positions" aria-label="Refresh vehicle positions">↻</button>
         <button id="legendBtn" title="Show or hide legend" aria-label="Show or hide legend" aria-pressed="true">▤</button>
         <button id="aboutBtn" title="News and About" aria-label="News and About">i</button>
+        <div id="refreshLimitWrap" class="refresh-limit-wrap" aria-hidden="true">
+          <div id="refreshLimitNotice" class="refresh-limit-notice" role="alert">
+            <span id="refreshLimitMessage" class="refresh-limit-message">HEY you, please wait 20 seconds before pressing the refresh button again, pressing the "refresh button" quickly can cause our api resources to be limited.</span>
+            <span id="refreshLimitCount" class="refresh-limit-count" aria-hidden="true">20s</span>
+          </div>
+        </div>
       </div>
       <div class="map-legend" id="mapLegend" aria-label="Map legend">
         <span class="legend-item"><span class="legend-dot"></span> <span id="legendMarkerText">Run number · line colour</span></span>

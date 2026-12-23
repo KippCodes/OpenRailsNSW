@@ -1,6 +1,6 @@
 # 🚆 OpenRailsNSW
 
-[![Version](https://img.shields.io/badge/version-0.9.7--alpha-orange?style=flat-square)](https://github.com/tx-bers/OpenRailsNSW)
+[![Version](https://img.shields.io/badge/version-0.9.8--alpha-orange?style=flat-square)](https://github.com/tx-bers/OpenRailsNSW)
 [![Status](https://img.shields.io/badge/status-alpha-orange?style=flat-square)](#project-status)
 [![GitHub stars](https://img.shields.io/github/stars/tx-bers/OpenRailsNSW?style=flat-square&logo=github)](https://github.com/tx-bers/OpenRailsNSW/stargazers)
 [![Forks](https://img.shields.io/github/forks/tx-bers/OpenRailsNSW?style=flat-square&logo=github)](https://github.com/tx-bers/OpenRailsNSW/forks)
@@ -28,6 +28,7 @@ OpenRailsNSW is a web-based railway tracking platform that displays live Sydney 
 - Station pages: upcoming trains with delays and platforms, service alerts, platforms, accessibility, lines and OpenStreetMap metadata with photos, references and Wikidata/Wikipedia links
 - Rare-train spotting: Empty, rare, heritage, scrap transfers and more show on the map and upcoming platforms
 - Station search and glowing track-aligned capsule station areas, with OpenRailwayMap-style station popups (OSM ID links, photo, tags and route relations) and a station name button that opens the live station panel
+- Refresh button rate limit: pressing refresh more than 3 times in 20 seconds slides out a countdown notice and pauses manual refreshes for 20 seconds
 - Train tracking with the scheduled route line, origin and destination
 - Age-coloured last-report times with optional AI approximations
 - Heritage and rare-event ticker with AI-summarised popups and source links
@@ -45,7 +46,7 @@ support? want to help? come to our discord: [https://discord.gg/NsRDu8BF](https:
 
 ## Project status
 
-**Alpha 0.9.7** - early but usable. The live map, station pages, alerts and
+**Alpha 0.9.8** - early but usable. The live map, station pages, alerts and
 rare-train spotting all work. Track a train to draw its scheduled route, see how
 fresh its last report is, and ask your own AI provider for an approximation when
 it goes quiet. Heritage and rare-event banners with AI summaries are included,
@@ -55,8 +56,9 @@ alpha.
 
 ## Changelog
 
-Latest release: **0.9.7-alpha** (23 December 2026)
+Latest release: **0.9.8-alpha** (23 December 2026)
 
+- Map refresh button is rate-limited: pressing it more than 3 times in 20 seconds slides a notice out from behind the button with a live countdown, hides after 5 seconds, and waits 20 seconds before another manual refresh
 - Station popups now match OpenRailwayMap's station card with OSM node/way/relation icons, monospace IDs, View/Edit links, full-width photos with attribution, rounded lowercase `train`/`present` chips and Wikidata/Wikipedia links
 - Routes lists come from OpenRailwayMap route relations with exact counts, duplicate and variant labels, coloured dots and scrolling (Parramatta 16, Strathfield 30, Wentworthville 4)
 - Click the station name in a popup to open the live station panel; `GET /api/stations/<station_id>/osm` now returns cached `station_routes`

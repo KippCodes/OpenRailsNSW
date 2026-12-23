@@ -3,6 +3,18 @@
 All notable changes to **OpenRailsNSW** are recorded here. The project is in alpha, so
 versions use the `0.x.y-alpha` format and may include breaking changes.
 
+## [0.9.8-alpha] - 23 December 2026
+
+### Added
+
+- **Refresh rate limit and sliding notice**: pressing the map refresh button more than three
+  times within 20 seconds blocks further manual refreshes and slides a notice out from behind
+  the refresh button with a live countdown and the message `HEY you, please wait 20 seconds
+  before pressing the refresh button again, pressing the "refresh button" quickly can cause
+  our api resources to be limited.` The notice stays for 5 seconds, slips back behind the
+  button, and manual refresh is available again after the 20-second wait. Includes dark and
+  light themes, mobile sizing and reduced-motion support.
+
 ## [0.9.7-alpha] - 23 December 2026
 
 ### Changed

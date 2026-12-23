@@ -4,7 +4,7 @@
 
 ## About
 
-OpenRailsNSW displays live train positions across the Sydney rail network using Transport for NSW GTFS Realtime data. Current version: **0.9.7-alpha**.
+OpenRailsNSW displays live train positions across the Sydney rail network using Transport for NSW GTFS Realtime data. Current version: **0.9.8-alpha**. Manual refresh on the map is rate-limited to more than three presses in 20 seconds, showing a sliding countdown notice and waiting 20 seconds before the next manual refresh.
 
 Live website: https://krsrv.tail416182.ts.net/
 
